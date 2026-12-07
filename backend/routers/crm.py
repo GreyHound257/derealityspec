@@ -14,6 +14,30 @@ from datetime import date
 router = APIRouter()
 
 
+@router.get("/email/status")
+async def get_email_status(current_user: User = Depends(get_current_user)):
+    """Check whether the Nodemailer API endpoint is reachable and has SMTP credentials configured."""
+    target_url = (NODEMAILER_API_URL or "").strip()
+    if not target_url:
+        return {"url": None, "reachable": False, "smtp_configured": False}
+    is_local = "127.0.0.1" in target_url or "localhost" in target_url
+    try:
+        async with httpx.AsyncClient(timeout=5.0, trust_env=not is_local) as client:
+            resp = await client.get(target_url)
+            if resp.status_code < 300:
+                data = resp.json()
+                return {
+                    "url": target_url,
+                    "reachable": True,
+                    "smtp_configured": bool(data.get("configured")),
+                    "smtp_host": data.get("smtp_host"),
+                    "from": data.get("from"),
+                }
+            return {"url": target_url, "reachable": False, "smtp_configured": False}
+    except Exception:
+        return {"url": target_url, "reachable": False, "smtp_configured": False}
+
+
 @router.post("/email/send")
 async def send_email_via_nodemailer(
     payload: EmailSendRequest,
@@ -25,6 +49,7 @@ async def send_email_via_nodemailer(
         raise HTTPException(status_code=400, detail="At least one recipient email is required")
 
     target_url = (payload.nodemailer_url or NODEMAILER_API_URL or "").strip()
+    is_local = "127.0.0.1" in target_url or "localhost" in target_url
     logs_created = []
 
     for recipient in payload.recipients:
@@ -36,7 +61,7 @@ async def send_email_via_nodemailer(
                 headers = {"Content-Type": "application/json"}
                 if NODEMAILER_API_KEY:
                     headers["Authorization"] = f"Bearer {NODEMAILER_API_KEY}"
-                async with httpx.AsyncClient(timeout=12.0) as client:
+                async with httpx.AsyncClient(timeout=12.0, trust_env=not is_local) as client:
                     resp = await client.post(
                         target_url,
                         json={

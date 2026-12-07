@@ -118,6 +118,13 @@ export default function CRMAndLetters() {
     terms_html: "",
   });
   const [creatingTpl, setCreatingTpl] = useState(false);
+  const [emailStatus, setEmailStatus] = useState<{
+    url?: string | null;
+    reachable: boolean;
+    smtp_configured: boolean;
+    smtp_host?: string;
+    from?: string | null;
+  } | null>(null);
 
   const notify = (type: "ok" | "err", text: string) => {
     setMsg({ type, text });
@@ -126,7 +133,7 @@ export default function CRMAndLetters() {
 
   const loadAll = async () => {
     try {
-      const [cli, ag, est, logs, crmSet, bdays, tpls] = await Promise.all([
+      const [cli, ag, est, logs, crmSet, bdays, tpls, emStatus] = await Promise.all([
         apiFetch("/clients/"),
         apiFetch("/agents/"),
         apiFetch("/estates/"),
@@ -134,7 +141,9 @@ export default function CRMAndLetters() {
         apiFetch("/crm/settings"),
         apiFetch("/crm/birthdays"),
         apiFetch("/letters/templates"),
+        apiFetch("/crm/email/status").catch(() => null),
       ]);
+      if (emStatus) setEmailStatus(emStatus);
       setClients(cli || []);
       setAgents(ag || []);
       setEstates(est || []);
@@ -421,16 +430,26 @@ export default function CRMAndLetters() {
               onSubmit={handleSendEmail}
               className="bg-canvas rounded-xl border border-border-light p-5 space-y-4"
             >
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold text-charcoal">
                   Compose Email Dispatch
                 </h3>
-                <span className="text-xs px-2.5 py-0.5 rounded-full bg-purple-soft text-purple-brand font-medium">
-                  Email Only · Nodemailer API
+                <span
+                  className={`text-xs px-2.5 py-0.5 rounded-full font-medium ${
+                    emailStatus?.smtp_configured
+                      ? "bg-green-stat/10 text-green-stat"
+                      : "bg-amber-stat/10 text-amber-stat"
+                  }`}
+                >
+                  {emailStatus?.smtp_configured
+                    ? `Nodemailer Ready (${emailStatus.smtp_host || "SMTP"})`
+                    : emailStatus?.reachable
+                    ? "Nodemailer Route Ready · Add SMTP_USER & SMTP_PASS"
+                    : "Email Only · Nodemailer API"}
                 </span>
               </div>
               <input
-                placeholder="Optional Nodemailer API Endpoint URL (overrides backend .env)"
+                placeholder="Optional Nodemailer URL override (defaults to /api/nodemailer/send)"
                 value={nodemailerUrl}
                 onChange={(e) => setNodemailerUrl(e.target.value)}
                 className="w-full px-3 py-2 text-xs border border-border-light rounded-lg bg-canvas-subtle"

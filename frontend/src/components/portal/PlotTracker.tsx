@@ -185,31 +185,93 @@ export default function PlotTracker() {
 
   const activeEstate = estates.find((e) => e.id === activeEstateId) || null;
 
-  // Bind dynamic colors and click handlers when estate has a custom SVG master plan
+  // Bind dynamic colors, labels, and click/hover handlers when estate has a custom SVG master plan
   useEffect(() => {
     if (!activeEstate?.svg_master_plan || !svgHostRef.current) return;
     const container = svgHostRef.current;
+    const rootSvg = container.querySelector("svg") as SVGSVGElement | null;
+    if (rootSvg) {
+      rootSvg.style.width = "100%";
+      rootSvg.style.height = "auto";
+      rootSvg.style.maxHeight = "720px";
+      rootSvg.style.display = "block";
+      // Remove previously injected centroid labels before re-attaching
+      rootSvg.querySelectorAll(".drs-svg-label").forEach((n) => n.remove());
+    }
+
     plots.forEach((p) => {
       const targetId = p.svg_id || p.plot_number;
       const el = container.querySelector(`[id="${CSS.escape(targetId)}"]`) as
-        | SVGElement
+        | SVGGraphicsElement
         | null;
       if (el) {
         const cfg = statusConfig[p.status] || statusConfig.available;
+        const matchesFilter = filter === "all" || p.status === filter;
+        const matchesSearch =
+          !searchQuery ||
+          p.plot_number.toLowerCase().includes(searchQuery.toLowerCase()) ||
+          (p.client_name || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
+          (p.street_name || "").toLowerCase().includes(searchQuery.toLowerCase());
+        const highlighted = matchesFilter && matchesSearch;
+        const isSelected = selectedPlot?.id === p.id;
+
+        el.style.pointerEvents = "all";
         el.style.fill = cfg.color;
-        el.style.fillOpacity = selectedPlot?.id === p.id ? "0.7" : "0.35";
-        el.style.stroke = cfg.color;
-        el.style.strokeWidth = selectedPlot?.id === p.id ? "2.5" : "1";
+        el.style.fillOpacity = !highlighted ? "0.08" : isSelected ? "0.65" : "0.28";
+        el.style.stroke = isSelected ? "#111827" : cfg.color;
+        el.style.strokeWidth = isSelected ? "3" : "1.4";
+        el.style.strokeOpacity = highlighted ? "1" : "0.25";
         el.style.cursor = "pointer";
+        el.style.transition = "fill-opacity 0.15s ease, stroke-width 0.15s ease";
+
         el.onclick = () => {
           setSelectedPlot(p);
           setAssignClientId(p.client_id || "");
+          setEditingDetails(false);
+          setFeedback("");
         };
-        el.onmouseenter = () => setHoveredPlot(p);
-        el.onmouseleave = () => setHoveredPlot(null);
+        el.onmouseenter = () => {
+          setHoveredPlot(p);
+          if (!isSelected) {
+            el.style.fillOpacity = "0.5";
+          }
+        };
+        el.onmouseleave = () => {
+          setHoveredPlot(null);
+          if (!isSelected) {
+            el.style.fillOpacity = !highlighted ? "0.08" : "0.28";
+          }
+        };
+
+        // Add crisp centroid label inside each plot shape
+        if (rootSvg && typeof el.getBBox === "function") {
+          try {
+            const bbox = el.getBBox();
+            if (bbox.width > 18 && bbox.height > 14) {
+              const label = document.createElementNS("http://www.w3.org/2000/svg", "text");
+              const shortText = p.plot_number
+                .replace(/^block-/i, "")
+                .replace(/-plot-/i, "-");
+              label.setAttribute("x", String(bbox.x + bbox.width / 2));
+              label.setAttribute("y", String(bbox.y + bbox.height / 2 + 3));
+              label.setAttribute("text-anchor", "middle");
+              label.setAttribute("class", "drs-svg-label");
+              label.style.fontSize = Math.max(8, Math.min(13, bbox.width / 5)) + "px";
+              label.style.fontWeight = "600";
+              label.style.fill = "#111827";
+              label.style.pointerEvents = "none";
+              label.style.userSelect = "none";
+              label.style.opacity = highlighted ? "0.9" : "0.25";
+              label.textContent = shortText;
+              rootSvg.appendChild(label);
+            }
+          } catch {
+            // ignore getBBox errors on hidden nodes
+          }
+        }
       }
     });
-  }, [activeEstate, plots, selectedPlot]);
+  }, [activeEstate, plots, selectedPlot, filter, searchQuery]);
 
   const filteredPlots = plots.filter((p) => {
     if (filter !== "all" && p.status !== filter) return false;

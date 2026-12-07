@@ -97,3 +97,6 @@ coverage.xml
 *.sqlite3
 *.db
 backend/uploads/
+
+#Misc
+Layout.svg

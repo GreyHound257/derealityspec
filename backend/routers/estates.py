@@ -1,4 +1,7 @@
-from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File
+import re
+import xml.etree.ElementTree as ET
+from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Form
+from sqlalchemy import delete, update as sql_update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
@@ -7,7 +10,18 @@ from core.security import get_current_user
 from core.config import UPLOAD_DIR
 from core.gdrive import try_upload_bytes_to_drive
 from core.audit import log_audit
-from models.all import Estate, EstatePrototype, Plot, PlotStatus, Payment, PaymentStatus, User
+from models.all import (
+    Estate,
+    EstatePrototype,
+    Plot,
+    PlotInstallment,
+    PlotStatus,
+    Payment,
+    PaymentStatus,
+    ServicePayment,
+    AgentPay,
+    User,
+)
 from schemas.estates import (
     EstateCreate,
     EstateUpdate,
@@ -243,7 +257,10 @@ async def get_estate(
 
 async def _reload_estate(db: AsyncSession, estate_id: UUID) -> Estate:
     res = await db.execute(
-        select(Estate).options(selectinload(Estate.plots)).where(Estate.id == estate_id)
+        select(Estate)
+        .options(selectinload(Estate.plots))
+        .execution_options(populate_existing=True)
+        .where(Estate.id == estate_id)
     )
     return res.scalars().first()
 
@@ -271,17 +288,77 @@ async def update_estate(
 
     await log_audit(db, current_user, "ESTATE_UPDATED", "estate", estate.id, {"name": estate.name})
     await db.commit()
+    db.expire_all()
     return _serialize_estate(await _reload_estate(db, estate_id))
 
 
-@router.post("/{estate_id}/svg", response_model=EstateResponse)
-async def upload_estate_svg(
+_SVG_SHAPE_TAGS = {"path", "rect", "polygon", "circle", "ellipse"}
+_SVG_IGNORED_GROUPS = {"layout", "layer_1", "layer1", "svg", "root", "map", "background", "bg"}
+_SVG_SKIP_CONTAINERS = {"defs", "clippath", "mask", "pattern"}
+
+
+def _format_group_name(gid: str) -> str:
+    return re.sub(r"[-_]+", " ", gid).strip().title()
+
+
+def _parse_optional_float(val: str | None) -> float | None:
+    if not val:
+        return None
+    try:
+        cleaned = re.sub(r"[^\d.]", "", str(val))
+        return float(cleaned) if cleaned else None
+    except ValueError:
+        return None
+
+
+def _parse_svg_plots(svg_text: str) -> list[dict]:
+    """Extract plot shape elements (path, rect, polygon, circle, ellipse with id) and parent block/street from SVG."""
+    try:
+        root = ET.fromstring(svg_text)
+    except ET.ParseError as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid SVG XML: {exc}")
+
+    parsed: list[dict] = []
+    seen_ids: set[str] = set()
+
+    def walk(node: ET.Element, street_stack: list[str], skip: bool):
+        tag = node.tag.split("}")[-1].lower()
+        if tag in _SVG_SKIP_CONTAINERS or skip:
+            return
+
+        node_id = (node.attrib.get("id") or "").strip()
+        next_stack = street_stack
+        if tag == "g" and node_id and node_id.lower() not in _SVG_IGNORED_GROUPS:
+            next_stack = [*street_stack, _format_group_name(node_id)]
+
+        if tag in _SVG_SHAPE_TAGS and node_id and node_id not in seen_ids:
+            seen_ids.add(node_id)
+            street = (node.attrib.get("data-street") or "").strip() or (next_stack[-1] if next_stack else None)
+            plot_num = (node.attrib.get("data-plot") or "").strip() or node_id
+            parsed.append({
+                "svg_id": node_id,
+                "plot_number": plot_num,
+                "street_name": street,
+                "size_sqm": _parse_optional_float(node.attrib.get("data-size")),
+                "rate_per_sqm": _parse_optional_float(node.attrib.get("data-rate")),
+                "total_price": _parse_optional_float(node.attrib.get("data-price")),
+            })
+
+        for child in node:
+            walk(child, next_stack, False)
+
+    walk(root, [], False)
+    return parsed
+
+
+@router.post("/{estate_id}/svg/preview")
+async def preview_estate_svg(
     estate_id: UUID,
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Upload an SVG master plan for an estate (stored in DB + best-effort archive in Drive/local)."""
+    """Inspect an SVG master plan before uploading so the UI can warn before overwriting existing plots."""
     estate = await _reload_estate(db, estate_id)
     if not estate:
         raise HTTPException(status_code=404, detail="Estate not found")
@@ -290,6 +367,91 @@ async def upload_estate_svg(
     svg_text = raw.decode("utf-8", errors="ignore")
     if "<svg" not in svg_text.lower():
         raise HTTPException(status_code=400, detail="Uploaded file must be a valid SVG")
+
+    detected = _parse_svg_plots(svg_text)
+    streets = sorted({p["street_name"] for p in detected if p.get("street_name")})
+
+    plot_ids = [p.id for p in estate.plots]
+    payments_count = 0
+    if plot_ids:
+        pay_res = await db.execute(select(Payment.id).where(Payment.plot_id.in_(plot_ids)))
+        payments_count = len(pay_res.all())
+
+    return {
+        "estate_id": str(estate.id),
+        "estate_name": estate.name,
+        "detected_count": len(detected),
+        "streets": streets,
+        "sample_plots": detected[:8],
+        "existing_plots_count": len(estate.plots),
+        "existing_payments_count": payments_count,
+        "requires_confirmation": len(estate.plots) > 0,
+    }
+
+
+@router.post("/{estate_id}/svg", response_model=EstateResponse)
+async def upload_estate_svg(
+    estate_id: UUID,
+    file: UploadFile = File(...),
+    confirm_overwrite: bool = Form(False),
+    default_size_sqm: float = Form(500.0),
+    default_rate_per_sqm: float = Form(15000.0),
+    default_price: float = Form(0.0),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Upload an SVG master plan for an estate and replace/sync plots parsed from its SVG shapes."""
+    estate = await _reload_estate(db, estate_id)
+    if not estate:
+        raise HTTPException(status_code=404, detail="Estate not found")
+
+    raw = await file.read()
+    svg_text = raw.decode("utf-8", errors="ignore")
+    if "<svg" not in svg_text.lower():
+        raise HTTPException(status_code=400, detail="Uploaded file must be a valid SVG")
+
+    detected = _parse_svg_plots(svg_text)
+    existing_count = len(estate.plots)
+    if existing_count > 0 and not confirm_overwrite:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Estate already has {existing_count} plot(s). Confirmation required to overwrite existing plots with {len(detected)} SVG plot(s).",
+        )
+
+    # Replace existing estate plots with those extracted from the SVG (when shapes exist)
+    if detected:
+        plot_ids = [p.id for p in estate.plots]
+        if plot_ids:
+            pay_res = await db.execute(select(Payment.id).where(Payment.plot_id.in_(plot_ids)))
+            pay_ids = [r[0] for r in pay_res.all()]
+            if pay_ids:
+                await db.execute(delete(AgentPay).where(AgentPay.payment_id.in_(pay_ids)))
+                await db.execute(delete(Payment).where(Payment.id.in_(pay_ids)))
+            await db.execute(delete(PlotInstallment).where(PlotInstallment.plot_id.in_(plot_ids)))
+            await db.execute(sql_update(ServicePayment).where(ServicePayment.plot_id.in_(plot_ids)).values(plot_id=None))
+            await db.execute(delete(Plot).where(Plot.estate_id == estate_id))
+            await db.flush()
+
+        for item in detected:
+            size_sqm = item["size_sqm"] if item["size_sqm"] is not None else default_size_sqm
+            rate = item["rate_per_sqm"] if item["rate_per_sqm"] is not None else default_rate_per_sqm
+            price = (
+                item["total_price"]
+                if item["total_price"] is not None
+                else (default_price if default_price > 0 else size_sqm * rate)
+            )
+            db.add(
+                Plot(
+                    estate_id=estate_id,
+                    plot_number=item["plot_number"],
+                    svg_id=item["svg_id"],
+                    street_name=item["street_name"],
+                    size_sqm=size_sqm,
+                    rate_per_sqm=rate,
+                    total_price=price,
+                    status=PlotStatus.AVAILABLE,
+                )
+            )
 
     estate.svg_master_plan = svg_text
     safe_name = f"{estate.name.replace(' ', '_')}-masterplan.svg"
@@ -308,9 +470,15 @@ async def upload_estate_svg(
         "ESTATE_SVG_UPLOADED",
         "estate",
         estate.id,
-        {"filename": file.filename, "drive_warning": drive_warning},
+        {
+            "filename": file.filename,
+            "plots_imported": len(detected),
+            "overwritten_plots": existing_count,
+            "drive_warning": drive_warning,
+        },
     )
     await db.commit()
+    db.expire_all()
     return _serialize_estate(await _reload_estate(db, estate_id))
 
 
@@ -349,6 +517,7 @@ async def upload_estate_image(
 
     await log_audit(db, current_user, "ESTATE_IMAGE_UPLOADED", "estate", estate.id, {"url": estate.image_url})
     await db.commit()
+    db.expire_all()
     return _serialize_estate(await _reload_estate(db, estate_id))
 
 

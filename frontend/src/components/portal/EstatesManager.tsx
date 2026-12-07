@@ -350,19 +350,64 @@ export default function EstatesManager() {
     }
   };
 
-  const handleSvgUpload = async (file: File) => {
+  // SVG preview & overwrite confirmation state
+  const [svgPending, setSvgPending] = useState<{
+    file: File;
+    detected_count: number;
+    streets: string[];
+    sample_plots: { plot_number: string; street_name?: string; svg_id: string }[];
+    existing_plots_count: number;
+    existing_payments_count: number;
+    requires_confirmation: boolean;
+  } | null>(null);
+  const [svgDefaults, setSvgDefaults] = useState({
+    size_sqm: "500",
+    rate_per_sqm: "15000",
+    price: "7500000",
+  });
+  const [svgUploading, setSvgUploading] = useState(false);
+
+  const handleSvgSelect = async (file: File) => {
     if (!selectedEstate) return;
     const fd = new FormData();
     fd.append("file", file);
+    try {
+      const preview = await apiFetch(`/estates/${selectedEstate.id}/svg/preview`, {
+        method: "POST",
+        body: fd,
+      });
+      setSvgPending({ file, ...preview });
+    } catch (e: unknown) {
+      notify("err", e instanceof Error ? e.message : "Could not inspect SVG file");
+    }
+  };
+
+  const handleConfirmSvgUpload = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedEstate || !svgPending) return;
+    setSvgUploading(true);
+    const fd = new FormData();
+    fd.append("file", svgPending.file);
+    fd.append("confirm_overwrite", "true");
+    fd.append("default_size_sqm", String(Number(svgDefaults.size_sqm) || 500));
+    fd.append("default_rate_per_sqm", String(Number(svgDefaults.rate_per_sqm) || 0));
+    fd.append("default_price", String(Number(svgDefaults.price) || 0));
     try {
       await apiFetch(`/estates/${selectedEstate.id}/svg`, {
         method: "POST",
         body: fd,
       });
-      notify("ok", "SVG Master Plan uploaded");
+      const countMsg =
+        svgPending.detected_count > 0
+          ? `SVG Master Plan uploaded — ${svgPending.detected_count} plot(s) synced`
+          : "SVG Master Plan uploaded";
+      notify("ok", countMsg);
+      setSvgPending(null);
       await loadEstates(selectedEstate.id);
     } catch (e: unknown) {
       notify("err", e instanceof Error ? e.message : "SVG upload failed");
+    } finally {
+      setSvgUploading(false);
     }
   };
 
@@ -1610,14 +1655,147 @@ export default function EstatesManager() {
                           type="file"
                           accept=".svg,image/svg+xml"
                           className="hidden"
+                          onClick={(e) => {
+                            (e.target as HTMLInputElement).value = "";
+                          }}
                           onChange={(e) => {
                             const f = e.target.files?.[0];
-                            if (f) handleSvgUpload(f);
+                            if (f) handleSvgSelect(f);
                           }}
                         />
                       </label>
                     </div>
                   </div>
+
+                  {/* SVG Overwrite Confirmation Warning Modal/Banner */}
+                  {svgPending && (
+                    <form
+                      onSubmit={handleConfirmSvgUpload}
+                      className="p-5 rounded-xl bg-amber-stat/10 border-2 border-amber-stat/40 space-y-4"
+                    >
+                      <div className="flex items-start justify-between gap-4">
+                        <div>
+                          <h4 className="text-sm font-semibold text-charcoal">
+                            Confirm SVG Master Plan Import &amp; Plot Overwrite
+                          </h4>
+                          <p className="text-xs text-charcoal-muted mt-1">
+                            File: <strong>{svgPending.file.name}</strong> · Detected{" "}
+                            <strong>{svgPending.detected_count}</strong> interactive plot shape(s)
+                            {svgPending.streets.length > 0
+                              ? ` across ${svgPending.streets.length} block(s): ${svgPending.streets.join(", ")}`
+                              : ""}
+                            .
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setSvgPending(null)}
+                          className="text-xs text-charcoal-muted hover:text-charcoal"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+
+                      {svgPending.existing_plots_count > 0 && svgPending.detected_count > 0 && (
+                        <div className="p-3 rounded-lg bg-red-stat/10 border border-red-stat/30 text-xs text-red-stat">
+                          <strong>Warning:</strong> Confirming will permanently{" "}
+                          <strong>overwrite {svgPending.existing_plots_count} existing plot(s)</strong>{" "}
+                          in <strong>{selectedEstate.name}</strong> with the{" "}
+                          <strong>{svgPending.detected_count} plot(s)</strong> parsed from this SVG
+                          {svgPending.existing_payments_count > 0
+                            ? ` (including removing ${svgPending.existing_payments_count} linked payment record(s))`
+                            : ""}
+                          . This cannot be undone.
+                        </div>
+                      )}
+
+                      {svgPending.detected_count === 0 && (
+                        <div className="p-3 rounded-lg bg-canvas border border-border-light text-xs text-charcoal-muted">
+                          No shape elements with <code>id</code> attributes were detected in this SVG. The SVG image will be attached without overwriting your existing plots.
+                        </div>
+                      )}
+
+                      {svgPending.detected_count > 0 && (
+                        <>
+                          <div className="grid sm:grid-cols-3 gap-3">
+                            <div>
+                              <label className="block text-[11px] font-medium text-charcoal mb-1">
+                                Default Plot Size (SQM)
+                              </label>
+                              <input
+                                type="number"
+                                required
+                                value={svgDefaults.size_sqm}
+                                onChange={(e) =>
+                                  setSvgDefaults({ ...svgDefaults, size_sqm: e.target.value })
+                                }
+                                className="w-full px-3 py-1.5 text-xs border border-border-light rounded-lg bg-canvas"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-medium text-charcoal mb-1">
+                                Default Rate / SQM (₦)
+                              </label>
+                              <input
+                                type="number"
+                                value={svgDefaults.rate_per_sqm}
+                                onChange={(e) =>
+                                  setSvgDefaults({ ...svgDefaults, rate_per_sqm: e.target.value })
+                                }
+                                className="w-full px-3 py-1.5 text-xs border border-border-light rounded-lg bg-canvas"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-medium text-charcoal mb-1">
+                                Default Total Price (₦)
+                              </label>
+                              <input
+                                type="number"
+                                required
+                                value={svgDefaults.price}
+                                onChange={(e) =>
+                                  setSvgDefaults({ ...svgDefaults, price: e.target.value })
+                                }
+                                className="w-full px-3 py-1.5 text-xs border border-border-light rounded-lg bg-canvas"
+                              />
+                            </div>
+                          </div>
+
+                          {svgPending.sample_plots.length > 0 && (
+                            <div className="text-[11px] text-charcoal-muted">
+                              Sample IDs:{" "}
+                              <span className="font-mono">
+                                {svgPending.sample_plots
+                                  .map((sp) => `${sp.plot_number}${sp.street_name ? ` (${sp.street_name})` : ""}`)
+                                  .join(", ")}
+                              </span>
+                            </div>
+                          )}
+                        </>
+                      )}
+
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="submit"
+                          disabled={svgUploading}
+                          className="px-4 py-2 text-xs font-medium bg-red-stat hover:opacity-90 text-white rounded-lg disabled:opacity-50"
+                        >
+                          {svgUploading
+                            ? "Uploading & Importing..."
+                            : svgPending.existing_plots_count > 0 && svgPending.detected_count > 0
+                            ? "Yes, Overwrite Existing Plots & Upload SVG"
+                            : "Confirm & Upload SVG"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSvgPending(null)}
+                          className="px-4 py-2 text-xs font-medium border border-border-light rounded-lg bg-canvas"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </form>
+                  )}
 
                   {/* Plots Table */}
                   <div className="flex items-center justify-between">
