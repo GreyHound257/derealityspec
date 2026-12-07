@@ -184,16 +184,27 @@ export default function PlotTracker() {
   }, [activeEstateId]);
 
   const activeEstate = estates.find((e) => e.id === activeEstateId) || null;
+  const hasPlotsLoaded = plots.length > 0;
+
+  // Inject raw SVG into host DOM only when estate SVG changes (never on hover/selection re-renders)
+  useEffect(() => {
+    const container = svgHostRef.current;
+    if (!container) return;
+    if (!activeEstate?.svg_master_plan || !hasPlotsLoaded) {
+      container.innerHTML = "";
+      return;
+    }
+    container.innerHTML = activeEstate.svg_master_plan;
+  }, [activeEstate?.id, activeEstate?.svg_master_plan, hasPlotsLoaded]);
 
   // Bind dynamic colors, labels, and click/hover handlers when estate has a custom SVG master plan
   useEffect(() => {
-    if (!activeEstate?.svg_master_plan || !svgHostRef.current) return;
+    if (!activeEstate?.svg_master_plan || !hasPlotsLoaded || !svgHostRef.current) return;
     const container = svgHostRef.current;
     const rootSvg = container.querySelector("svg") as SVGSVGElement | null;
     if (rootSvg) {
       rootSvg.style.width = "100%";
       rootSvg.style.height = "auto";
-      rootSvg.style.maxHeight = "720px";
       rootSvg.style.display = "block";
       // Remove previously injected centroid labels before re-attaching
       rootSvg.querySelectorAll(".drs-svg-label").forEach((n) => n.remove());
@@ -463,7 +474,7 @@ export default function PlotTracker() {
             </div>
           </div>
 
-          <div className="p-5 overflow-auto max-h-[540px] bg-canvas-subtle/40">
+          <div className="p-5 overflow-auto max-h-[620px] bg-canvas-subtle/40">
             {plots.length === 0 ? (
               <div className="py-16 text-center text-sm text-charcoal-muted">
                 No plots found in this estate. Add or bulk-generate plots in Estates Setup.
@@ -475,9 +486,6 @@ export default function PlotTracker() {
                   transform: `scale(${zoom})`,
                   transformOrigin: "top left",
                   transition: "transform 0.2s",
-                }}
-                dangerouslySetInnerHTML={{
-                  __html: activeEstate.svg_master_plan,
                 }}
               />
             ) : (
