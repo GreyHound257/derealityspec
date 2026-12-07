@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
 import { Menu, X, LogIn } from "lucide-react";
+import { useCms } from "./CmsProvider";
 
 const navLinks = [
   { label: "Estates", href: "/#estates" },
@@ -14,6 +15,7 @@ const navLinks = [
 
 export default function Header() {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const { settings } = useCms();
 
   return (
     <header className="fixed top-0 left-0 right-0 z-50 bg-canvas/90 backdrop-blur-md border-b border-border-light">
@@ -28,7 +30,7 @@ export default function Header() {
             />
             <div className="leading-none">
               <span className="font-display text-lg tracking-tight text-charcoal">
-                De Reality Spec
+                {settings.company_name}
               </span>
             </div>
           </Link>

@@ -1,15 +1,45 @@
 "use client";
 import { motion } from 'framer-motion';
 import { MapPin, Layers, BarChart3, Users } from 'lucide-react';
-
-const metrics = [
-  { icon: BarChart3, label: 'Total Land Bank Area', value: '12,500', unit: 'SQM', color: 'text-purple-brand' },
-  { icon: Layers, label: 'Active Phases', value: '4', unit: 'Phases', color: 'text-blue-stat' },
-  { icon: MapPin, label: 'Prime Locations', value: '7', unit: 'Estates', color: 'text-green-stat' },
-  { icon: Users, label: 'Registered Investors', value: '1,240+', unit: '', color: 'text-amber-stat' },
-];
+import { useCms } from './CmsProvider';
 
 export default function MetricsStrip() {
+  const { estates } = useCms();
+
+  const totalSqm = estates.reduce((acc, e) => acc + (e.total_land_size_sqm || 0), 0);
+  const totalPlots = estates.reduce((acc, e) => acc + (e.total_plots || 0), 0);
+  const availablePlots = estates.reduce((acc, e) => acc + (e.available_plots || 0), 0);
+
+  const metrics = [
+    {
+      icon: BarChart3,
+      label: 'Total Land Bank Area',
+      value: totalSqm > 0 ? totalSqm.toLocaleString() : '160,000',
+      unit: 'SQM',
+      color: 'text-purple-brand',
+    },
+    {
+      icon: MapPin,
+      label: 'Featured Estates',
+      value: estates.length > 0 ? String(estates.length) : '2',
+      unit: 'Estates',
+      color: 'text-green-stat',
+    },
+    {
+      icon: Layers,
+      label: 'Available Inventory',
+      value: availablePlots > 0 ? String(availablePlots) : '48',
+      unit: 'Plots',
+      color: 'text-blue-stat',
+    },
+    {
+      icon: Users,
+      label: 'Total Master Plots',
+      value: totalPlots > 0 ? String(totalPlots) : '48',
+      unit: 'Surveyed',
+      color: 'text-amber-stat',
+    },
+  ];
   return (
     <section className="relative z-20 -mt-16">
       <div className="max-w-7xl mx-auto px-6 lg:px-8">

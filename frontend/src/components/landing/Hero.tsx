@@ -1,8 +1,11 @@
 "use client";
 import { motion } from 'framer-motion';
 import { ArrowRight, Shield } from 'lucide-react';
+import { useCms } from './CmsProvider';
 
 export default function Hero() {
+  const { settings } = useCms();
+
   return (
     <section className="relative pt-16 overflow-hidden">
       <div className="relative h-[85vh] min-h-[600px]">
@@ -23,7 +26,9 @@ export default function Hero() {
             >
               <div className="inline-flex items-center gap-2 px-3 py-1.5 bg-canvas/10 backdrop-blur-sm border border-canvas/20 rounded-full mb-6">
                 <Shield size={14} className="text-purple-soft" />
-                <span className="text-xs font-medium text-canvas/90 tracking-wide uppercase">Verified Land Assets</span>
+                <span className="text-xs font-medium text-canvas/90 tracking-wide uppercase">
+                  {settings.tagline}
+                </span>
               </div>
             </motion.div>
 
@@ -33,9 +38,7 @@ export default function Hero() {
               transition={{ duration: 0.7, delay: 0.35 }}
               className="font-display text-5xl sm:text-6xl lg:text-7xl text-canvas leading-[1.05] mb-6"
             >
-              Secure Your
-              <br />
-              Land Today
+              {settings.hero_title}
             </motion.h1>
 
             <motion.p
@@ -44,9 +47,7 @@ export default function Hero() {
               transition={{ duration: 0.7, delay: 0.5 }}
               className="text-lg text-canvas/75 font-light leading-relaxed mb-10 max-w-lg"
             >
-              De Reality Spec offers premium land banking opportunities across
-              strategically located estates. Invest in verified, survey-backed
-              plots with transparent allocation.
+              {settings.hero_subtitle}
             </motion.p>
 
             <motion.div

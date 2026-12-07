@@ -13,6 +13,8 @@ import {
   Download,
   Check,
   X,
+  Pencil,
+  Image as ImageIcon,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { fmtNgn, downloadCsv } from "@/lib/format";
@@ -29,6 +31,8 @@ interface Estate {
   detailed_address?: string;
   made_for?: string[];
   features?: string[];
+  image_url?: string;
+  status?: string;
   is_public: boolean;
   svg_master_plan?: string;
   total_plots: number;
@@ -53,13 +57,18 @@ interface Prototype {
 
 interface Plot {
   id: string;
+  prototype_id?: string;
   plot_number: string;
   street_name?: string;
   svg_id?: string;
   size_sqm: number;
   rate_per_sqm: number;
   total_price: number;
+  discount?: number;
+  interest?: number;
+  markup?: number;
   status: string;
+  client_id?: string;
   client_name?: string;
   prototype_name?: string;
 }
@@ -147,6 +156,61 @@ export default function EstatesManager() {
     size_sqm: "500",
     rate_per_sqm: "15000",
     total_price: "7500000",
+  });
+
+  // Edit Estate state
+  const [editingEstate, setEditingEstate] = useState(false);
+  const [editEst, setEditEst] = useState({
+    name: "",
+    total_land_size_sqm: "",
+    size_unit: "SQM",
+    location: "",
+    detailed_address: "",
+    title_document: "",
+    description: "",
+    status: "active",
+    is_public: true,
+    made_for: [] as string[],
+    features: [] as string[],
+    featureInput: "",
+  });
+
+  // Edit Prototype state
+  const [editingProtoId, setEditingProtoId] = useState<string | null>(null);
+  const [editProto, setEditProto] = useState({
+    name: "",
+    nickname: "",
+    plot_size_sqm: "500",
+    rate_per_sqm: "0",
+    base_price: "0",
+    development_levy: "0",
+    infrastructure_levy: "0",
+  });
+
+  // Add / Edit Plot state
+  const [showAddPlot, setShowAddPlot] = useState(false);
+  const [newPlot, setNewPlot] = useState({
+    plot_number: "",
+    street_name: "",
+    svg_id: "",
+    prototype_id: "",
+    size_sqm: "500",
+    rate_per_sqm: "15000",
+    total_price: "7500000",
+  });
+  const [editingPlotId, setEditingPlotId] = useState<string | null>(null);
+  const [editPlot, setEditPlot] = useState({
+    plot_number: "",
+    street_name: "",
+    svg_id: "",
+    prototype_id: "",
+    size_sqm: "500",
+    rate_per_sqm: "0",
+    total_price: "0",
+    discount: "0",
+    interest: "0",
+    markup: "0",
+    status: "available",
   });
 
   const notify = (type: "ok" | "err", text: string) => {
@@ -299,6 +363,175 @@ export default function EstatesManager() {
       await loadEstates(selectedEstate.id);
     } catch (e: unknown) {
       notify("err", e instanceof Error ? e.message : "SVG upload failed");
+    }
+  };
+
+  const handleImageUpload = async (file: File) => {
+    if (!selectedEstate) return;
+    const fd = new FormData();
+    fd.append("file", file);
+    try {
+      await apiFetch(`/estates/${selectedEstate.id}/image`, {
+        method: "POST",
+        body: fd,
+      });
+      notify("ok", "Estate showcase photo updated");
+      await loadEstates(selectedEstate.id);
+    } catch (e: unknown) {
+      notify("err", e instanceof Error ? e.message : "Image upload failed");
+    }
+  };
+
+  const startEditEstate = (est: Estate) => {
+    setEditEst({
+      name: est.name,
+      total_land_size_sqm: String(est.total_land_size_sqm ?? 0),
+      size_unit: est.size_unit || "SQM",
+      location: est.location || "",
+      detailed_address: est.detailed_address || "",
+      title_document: est.title_document || "",
+      description: est.description || "",
+      status: est.status || "active",
+      is_public: est.is_public,
+      made_for: est.made_for || [],
+      features: est.features || [],
+      featureInput: "",
+    });
+    setEditingEstate(true);
+  };
+
+  const handleSaveEstateEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedEstate) return;
+    try {
+      await apiFetch(`/estates/${selectedEstate.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          name: editEst.name,
+          total_land_size_sqm: Number(editEst.total_land_size_sqm) || 0,
+          size_unit: editEst.size_unit,
+          location: editEst.location,
+          detailed_address: editEst.detailed_address || null,
+          title_document: editEst.title_document || null,
+          description: editEst.description || null,
+          status: editEst.status,
+          is_public: editEst.is_public,
+          made_for: editEst.made_for,
+          features: editEst.features,
+        }),
+      });
+      notify("ok", "Estate details updated");
+      setEditingEstate(false);
+      await loadEstates(selectedEstate.id);
+    } catch (e: unknown) {
+      notify("err", e instanceof Error ? e.message : "Failed to update estate");
+    }
+  };
+
+  const startEditProto = (pr: Prototype) => {
+    setEditingProtoId(pr.id);
+    setEditProto({
+      name: pr.name,
+      nickname: pr.nickname || "",
+      plot_size_sqm: String(pr.plot_size_sqm ?? 500),
+      rate_per_sqm: String(pr.rate_per_sqm ?? 0),
+      base_price: String(pr.base_price ?? 0),
+      development_levy: String(pr.development_levy ?? 0),
+      infrastructure_levy: String(pr.infrastructure_levy ?? 0),
+    });
+  };
+
+  const handleSaveProtoEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedEstate || !editingProtoId) return;
+    try {
+      await apiFetch(`/estates/${selectedEstate.id}/prototypes/${editingProtoId}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          name: editProto.name,
+          nickname: editProto.nickname || null,
+          plot_size_sqm: Number(editProto.plot_size_sqm) || 0,
+          rate_per_sqm: Number(editProto.rate_per_sqm) || 0,
+          base_price: Number(editProto.base_price) || 0,
+          development_levy: Number(editProto.development_levy) || 0,
+          infrastructure_levy: Number(editProto.infrastructure_levy) || 0,
+        }),
+      });
+      notify("ok", "Prototype updated");
+      setEditingProtoId(null);
+      await loadEstateChildren(selectedEstate.id);
+    } catch (e: unknown) {
+      notify("err", e instanceof Error ? e.message : "Failed to update prototype");
+    }
+  };
+
+  const handleCreateSinglePlot = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedEstate) return;
+    try {
+      await apiFetch(`/estates/${selectedEstate.id}/plots`, {
+        method: "POST",
+        body: JSON.stringify({
+          plot_number: newPlot.plot_number,
+          street_name: newPlot.street_name || null,
+          svg_id: newPlot.svg_id || newPlot.plot_number,
+          prototype_id: newPlot.prototype_id || null,
+          size_sqm: Number(newPlot.size_sqm) || 500,
+          rate_per_sqm: Number(newPlot.rate_per_sqm) || 0,
+          total_price: Number(newPlot.total_price) || 0,
+        }),
+      });
+      notify("ok", `Plot ${newPlot.plot_number} created`);
+      setShowAddPlot(false);
+      setNewPlot({ ...newPlot, plot_number: "", svg_id: "" });
+      await loadEstates(selectedEstate.id);
+    } catch (e: unknown) {
+      notify("err", e instanceof Error ? e.message : "Failed to create plot");
+    }
+  };
+
+  const startEditPlot = (p: Plot) => {
+    setEditingPlotId(p.id);
+    setEditPlot({
+      plot_number: p.plot_number,
+      street_name: p.street_name || "",
+      svg_id: p.svg_id || p.plot_number,
+      prototype_id: p.prototype_id || "",
+      size_sqm: String(p.size_sqm),
+      rate_per_sqm: String(p.rate_per_sqm),
+      total_price: String(p.total_price),
+      discount: String(p.discount ?? 0),
+      interest: String(p.interest ?? 0),
+      markup: String(p.markup ?? 0),
+      status: p.status,
+    });
+  };
+
+  const handleSavePlotEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedEstate || !editingPlotId) return;
+    try {
+      await apiFetch(`/estates/${selectedEstate.id}/plots/${editingPlotId}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          plot_number: editPlot.plot_number,
+          street_name: editPlot.street_name || null,
+          svg_id: editPlot.svg_id || editPlot.plot_number,
+          prototype_id: editPlot.prototype_id || null,
+          size_sqm: Number(editPlot.size_sqm) || 0,
+          rate_per_sqm: Number(editPlot.rate_per_sqm) || 0,
+          total_price: Number(editPlot.total_price) || 0,
+          discount: Number(editPlot.discount) || 0,
+          interest: Number(editPlot.interest) || 0,
+          markup: Number(editPlot.markup) || 0,
+          status: editPlot.status,
+        }),
+      });
+      notify("ok", `Plot ${editPlot.plot_number} updated`);
+      setEditingPlotId(null);
+      await loadEstates(selectedEstate.id);
+    } catch (e: unknown) {
+      notify("err", e instanceof Error ? e.message : "Failed to update plot");
     }
   };
 
@@ -664,87 +897,306 @@ export default function EstatesManager() {
                 </div>
               </div>
 
-              {/* Tab 1: Basic Info */}
+              {/* Tab 1: Basic Info / Edit Estate */}
               {tab === "details" && (
-                <div className="p-6 space-y-6">
-                  <div>
-                    <h3 className="text-lg font-semibold text-charcoal">
-                      {selectedEstate.name}
-                    </h3>
-                    <p className="text-xs text-charcoal-muted mt-0.5">
-                      {selectedEstate.location || "Location not set"} ·{" "}
-                      {selectedEstate.title_document || "No title document"}
-                    </p>
-                  </div>
-
-                  <div className="grid sm:grid-cols-3 gap-4">
-                    <div className="p-4 rounded-xl bg-canvas-subtle border border-border-faint">
-                      <p className="text-xs text-charcoal-muted">Land Size</p>
-                      <p className="text-lg font-semibold text-charcoal mt-1">
-                        {selectedEstate.total_land_size_sqm.toLocaleString()}{" "}
-                        {selectedEstate.size_unit}
-                      </p>
+                editingEstate ? (
+                  <form onSubmit={handleSaveEstateEdit} className="p-6 space-y-5">
+                    <div className="flex items-center justify-between border-b border-border-faint pb-3">
+                      <h3 className="text-base font-semibold text-charcoal">
+                        Edit Estate: {selectedEstate.name}
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => setEditingEstate(false)}
+                        className="text-xs text-charcoal-muted hover:text-charcoal"
+                      >
+                        Cancel
+                      </button>
                     </div>
-                    <div className="p-4 rounded-xl bg-green-stat/5 border border-green-stat/15">
-                      <p className="text-xs text-charcoal-muted">
-                        Available Plots
-                      </p>
-                      <p className="text-lg font-semibold text-green-stat mt-1">
-                        {selectedEstate.available_plots} /{" "}
-                        {selectedEstate.total_plots}
-                      </p>
-                    </div>
-                    <div className="p-4 rounded-xl bg-red-stat/5 border border-red-stat/15">
-                      <p className="text-xs text-charcoal-muted">Sold Plots</p>
-                      <p className="text-lg font-semibold text-red-stat mt-1">
-                        {selectedEstate.sold_plots}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="grid sm:grid-cols-2 gap-6 text-sm">
-                    <div className="space-y-3">
+                    <div className="grid sm:grid-cols-2 gap-4">
                       <div>
-                        <p className="text-xs text-charcoal-faint">Made For</p>
-                        <div className="flex flex-wrap gap-1.5 mt-1">
-                          {(selectedEstate.made_for || ["Land"]).map((m) => (
-                            <span
-                              key={m}
-                              className="px-2 py-0.5 text-xs bg-purple-soft text-purple-brand rounded-md"
+                        <label className="block text-xs font-medium text-charcoal mb-1">Estate Name *</label>
+                        <input
+                          required
+                          value={editEst.name}
+                          onChange={(e) => setEditEst({ ...editEst, name: e.target.value })}
+                          className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-charcoal mb-1">Location *</label>
+                        <input
+                          required
+                          value={editEst.location}
+                          onChange={(e) => setEditEst({ ...editEst, location: e.target.value })}
+                          className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-charcoal mb-1">Detailed Address</label>
+                        <input
+                          value={editEst.detailed_address}
+                          onChange={(e) => setEditEst({ ...editEst, detailed_address: e.target.value })}
+                          className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-charcoal mb-1">Title Document</label>
+                        <input
+                          value={editEst.title_document}
+                          onChange={(e) => setEditEst({ ...editEst, title_document: e.target.value })}
+                          className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-charcoal mb-1">Land Size</label>
+                        <div className="flex gap-2">
+                          <input
+                            type="number"
+                            required
+                            value={editEst.total_land_size_sqm}
+                            onChange={(e) => setEditEst({ ...editEst, total_land_size_sqm: e.target.value })}
+                            className="flex-1 px-3 py-2 text-sm border border-border-light rounded-lg"
+                          />
+                          <select
+                            value={editEst.size_unit}
+                            onChange={(e) => setEditEst({ ...editEst, size_unit: e.target.value })}
+                            className="px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+                          >
+                            <option value="SQM">SQM</option>
+                            <option value="Acres">Acres</option>
+                            <option value="Hectares">Hectares</option>
+                          </select>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-medium text-charcoal mb-1">Status</label>
+                          <select
+                            value={editEst.status}
+                            onChange={(e) => setEditEst({ ...editEst, status: e.target.value })}
+                            className="w-full px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+                          >
+                            <option value="active">Active</option>
+                            <option value="sold_out">Sold Out</option>
+                            <option value="draft">Draft</option>
+                          </select>
+                        </div>
+                        <div className="flex items-end pb-2">
+                          <label className="inline-flex items-center gap-2 text-xs font-medium text-charcoal cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={editEst.is_public}
+                              onChange={(e) => setEditEst({ ...editEst, is_public: e.target.checked })}
+                            />
+                            Show on Public Site
+                          </label>
+                        </div>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-charcoal mb-1.5">Made For (Zoning)</label>
+                      <div className="flex flex-wrap gap-3">
+                        {MADE_FOR_OPTIONS.map((opt) => {
+                          const checked = editEst.made_for.includes(opt);
+                          return (
+                            <label key={opt} className="inline-flex items-center gap-1.5 text-xs text-charcoal cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() =>
+                                  setEditEst({
+                                    ...editEst,
+                                    made_for: checked
+                                      ? editEst.made_for.filter((x) => x !== opt)
+                                      : [...editEst.made_for, opt],
+                                  })
+                                }
+                              />
+                              {opt}
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-charcoal mb-1">Features</label>
+                      <div className="flex gap-2 mb-2">
+                        <input
+                          value={editEst.featureInput}
+                          onChange={(e) => setEditEst({ ...editEst, featureInput: e.target.value })}
+                          placeholder="Add feature..."
+                          className="flex-1 px-3 py-2 text-sm border border-border-light rounded-lg"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!editEst.featureInput.trim()) return;
+                            setEditEst({
+                              ...editEst,
+                              features: [...editEst.features, editEst.featureInput.trim()],
+                              featureInput: "",
+                            });
+                          }}
+                          className="px-4 py-2 text-xs font-medium bg-charcoal text-white rounded-lg"
+                        >
+                          Add
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {editEst.features.map((f) => (
+                          <span
+                            key={f}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-canvas-subtle border border-border-light rounded-full text-xs"
+                          >
+                            {f}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditEst({
+                                  ...editEst,
+                                  features: editEst.features.filter((x) => x !== f),
+                                })
+                              }
+                              className="text-red-stat"
                             >
-                              {m}
-                            </span>
-                          ))}
+                              ×
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-charcoal mb-1">Description</label>
+                      <textarea
+                        rows={3}
+                        value={editEst.description}
+                        onChange={(e) => setEditEst({ ...editEst, description: e.target.value })}
+                        className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
+                      />
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="submit"
+                        className="px-5 py-2 text-sm font-medium bg-purple-brand text-white rounded-lg"
+                      >
+                        Save Estate Changes
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingEstate(false)}
+                        className="px-4 py-2 text-sm text-charcoal-muted border border-border-light rounded-lg"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <div className="p-6 space-y-6">
+                    <div className="flex flex-wrap items-start justify-between gap-4">
+                      <div>
+                        <h3 className="text-lg font-semibold text-charcoal">
+                          {selectedEstate.name}
+                        </h3>
+                        <p className="text-xs text-charcoal-muted mt-0.5">
+                          {selectedEstate.location || "Location not set"} ·{" "}
+                          {selectedEstate.title_document || "No title document"}
+                          {selectedEstate.detailed_address ? ` · ${selectedEstate.detailed_address}` : ""}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-border-light rounded-lg cursor-pointer hover:bg-canvas-subtle">
+                          <ImageIcon size={13} />
+                          Upload Photo
+                          <input
+                            type="file"
+                            accept=".png,.jpg,.jpeg,.webp"
+                            className="hidden"
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              if (f) handleImageUpload(f);
+                            }}
+                          />
+                        </label>
+                        <button
+                          onClick={() => startEditEstate(selectedEstate)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-purple-brand text-white rounded-lg hover:bg-purple-deep"
+                        >
+                          <Pencil size={13} />
+                          Edit Estate
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid sm:grid-cols-3 gap-4">
+                      <div className="p-4 rounded-xl bg-canvas-subtle border border-border-faint">
+                        <p className="text-xs text-charcoal-muted">Land Size</p>
+                        <p className="text-lg font-semibold text-charcoal mt-1">
+                          {selectedEstate.total_land_size_sqm.toLocaleString()}{" "}
+                          {selectedEstate.size_unit}
+                        </p>
+                      </div>
+                      <div className="p-4 rounded-xl bg-green-stat/5 border border-green-stat/15">
+                        <p className="text-xs text-charcoal-muted">
+                          Available Plots
+                        </p>
+                        <p className="text-lg font-semibold text-green-stat mt-1">
+                          {selectedEstate.available_plots} /{" "}
+                          {selectedEstate.total_plots}
+                        </p>
+                      </div>
+                      <div className="p-4 rounded-xl bg-red-stat/5 border border-red-stat/15">
+                        <p className="text-xs text-charcoal-muted">Sold Plots</p>
+                        <p className="text-lg font-semibold text-red-stat mt-1">
+                          {selectedEstate.sold_plots}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="grid sm:grid-cols-2 gap-6 text-sm">
+                      <div className="space-y-3">
+                        <div>
+                          <p className="text-xs text-charcoal-faint">Made For</p>
+                          <div className="flex flex-wrap gap-1.5 mt-1">
+                            {(selectedEstate.made_for || ["Land"]).map((m) => (
+                              <span
+                                key={m}
+                                className="px-2 py-0.5 text-xs bg-purple-soft text-purple-brand rounded-md"
+                              >
+                                {m}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                        <div>
+                          <p className="text-xs text-charcoal-faint">
+                            Description
+                          </p>
+                          <p className="text-charcoal-muted mt-1 leading-relaxed">
+                            {selectedEstate.description ||
+                              "No description provided."}
+                          </p>
                         </div>
                       </div>
                       <div>
                         <p className="text-xs text-charcoal-faint">
-                          Description
+                          Estate Features
                         </p>
-                        <p className="text-charcoal-muted mt-1 leading-relaxed">
-                          {selectedEstate.description ||
-                            "No description provided."}
-                        </p>
+                        <ul className="mt-1.5 space-y-1.5">
+                          {(selectedEstate.features || []).map((f) => (
+                            <li
+                              key={f}
+                              className="text-xs text-charcoal flex items-center gap-2"
+                            >
+                              <span className="w-1.5 h-1.5 rounded-full bg-green-stat" />
+                              {f}
+                            </li>
+                          ))}
+                        </ul>
                       </div>
                     </div>
-                    <div>
-                      <p className="text-xs text-charcoal-faint">
-                        Estate Features
-                      </p>
-                      <ul className="mt-1.5 space-y-1.5">
-                        {(selectedEstate.features || []).map((f) => (
-                          <li
-                            key={f}
-                            className="text-xs text-charcoal flex items-center gap-2"
-                          >
-                            <span className="w-1.5 h-1.5 rounded-full bg-green-stat" />
-                            {f}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
                   </div>
-                </div>
+                )
               )}
 
               {/* Tab 2: Estate Prototypes */}
@@ -900,7 +1352,14 @@ export default function EstatesManager() {
                               <td className="px-4 py-3 text-charcoal-muted">
                                 {fmtNgn(pr.infrastructure_levy)}
                               </td>
-                              <td className="px-4 py-3 text-right">
+                              <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
+                                <button
+                                  onClick={() => startEditProto(pr)}
+                                  className="text-charcoal-faint hover:text-purple-brand"
+                                  title="Edit prototype"
+                                >
+                                  <Pencil size={14} />
+                                </button>
                                 <button
                                   onClick={async () => {
                                     await apiFetch(
@@ -910,6 +1369,7 @@ export default function EstatesManager() {
                                     loadEstateChildren(selectedEstate.id);
                                   }}
                                   className="text-charcoal-faint hover:text-red-stat"
+                                  title="Delete prototype"
                                 >
                                   <Trash2 size={14} />
                                 </button>
@@ -920,6 +1380,91 @@ export default function EstatesManager() {
                       </tbody>
                     </table>
                   </div>
+
+                  {editingProtoId && (
+                    <form
+                      onSubmit={handleSaveProtoEdit}
+                      className="p-4 rounded-xl bg-purple-soft/40 border border-purple-brand/30 space-y-3"
+                    >
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-sm font-semibold text-charcoal">
+                          Edit Prototype: {editProto.name}
+                        </h4>
+                        <button
+                          type="button"
+                          onClick={() => setEditingProtoId(null)}
+                          className="text-xs text-charcoal-muted hover:text-charcoal"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                      <div className="grid sm:grid-cols-4 gap-3">
+                        <input
+                          required
+                          placeholder="Name"
+                          value={editProto.name}
+                          onChange={(e) => setEditProto({ ...editProto, name: e.target.value })}
+                          className="sm:col-span-2 px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+                        />
+                        <input
+                          placeholder="Nickname"
+                          value={editProto.nickname}
+                          onChange={(e) => setEditProto({ ...editProto, nickname: e.target.value })}
+                          className="px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+                        />
+                        <input
+                          type="number"
+                          placeholder="Size (SQM)"
+                          value={editProto.plot_size_sqm}
+                          onChange={(e) => setEditProto({ ...editProto, plot_size_sqm: e.target.value })}
+                          className="px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+                        />
+                        <input
+                          type="number"
+                          placeholder="Rate / SQM (₦)"
+                          value={editProto.rate_per_sqm}
+                          onChange={(e) => setEditProto({ ...editProto, rate_per_sqm: e.target.value })}
+                          className="px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+                        />
+                        <input
+                          type="number"
+                          placeholder="Base Price (₦)"
+                          value={editProto.base_price}
+                          onChange={(e) => setEditProto({ ...editProto, base_price: e.target.value })}
+                          className="px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+                        />
+                        <input
+                          type="number"
+                          placeholder="Development Levy (₦)"
+                          value={editProto.development_levy}
+                          onChange={(e) => setEditProto({ ...editProto, development_levy: e.target.value })}
+                          className="px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+                        />
+                        <input
+                          type="number"
+                          placeholder="Infrastructure Levy (₦)"
+                          value={editProto.infrastructure_levy}
+                          onChange={(e) => setEditProto({ ...editProto, infrastructure_levy: e.target.value })}
+                          className="px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+                        />
+                      </div>
+                      <div className="flex gap-2">
+                        <button
+                          type="submit"
+                          className="px-4 py-2 text-xs font-medium bg-purple-brand text-white rounded-lg"
+                        >
+                          Save Prototype
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingProtoId(null)}
+                          className="px-4 py-2 text-xs border border-border-light rounded-lg bg-canvas"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </form>
+                  )}
                 </div>
               )}
 
@@ -1075,6 +1620,255 @@ export default function EstatesManager() {
                   </div>
 
                   {/* Plots Table */}
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs text-charcoal-muted">
+                      {plots.length} plot(s) in {selectedEstate.name}. Click edit to change plot number, street, size, rate, or price.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setShowAddPlot(!showAddPlot)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-charcoal text-white rounded-lg"
+                    >
+                      <Plus size={13} />
+                      Add Single Plot
+                    </button>
+                  </div>
+
+                  {showAddPlot && (
+                    <form
+                      onSubmit={handleCreateSinglePlot}
+                      className="p-4 rounded-xl bg-canvas-subtle border border-border-light space-y-3"
+                    >
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-xs font-semibold text-charcoal uppercase tracking-wider">
+                          Add Single Plot
+                        </h4>
+                        <button
+                          type="button"
+                          onClick={() => setShowAddPlot(false)}
+                          className="text-xs text-charcoal-muted"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                      <div className="grid sm:grid-cols-4 gap-2.5">
+                        <input
+                          required
+                          placeholder="Plot # (e.g. RG-015)"
+                          value={newPlot.plot_number}
+                          onChange={(e) => setNewPlot({ ...newPlot, plot_number: e.target.value })}
+                          className="px-3 py-2 text-xs border border-border-light rounded-lg bg-canvas"
+                        />
+                        <input
+                          placeholder="Street Name"
+                          value={newPlot.street_name}
+                          onChange={(e) => setNewPlot({ ...newPlot, street_name: e.target.value })}
+                          className="px-3 py-2 text-xs border border-border-light rounded-lg bg-canvas"
+                        />
+                        <input
+                          placeholder="SVG Element ID (optional)"
+                          value={newPlot.svg_id}
+                          onChange={(e) => setNewPlot({ ...newPlot, svg_id: e.target.value })}
+                          className="px-3 py-2 text-xs border border-border-light rounded-lg bg-canvas"
+                        />
+                        <select
+                          value={newPlot.prototype_id}
+                          onChange={(e) => {
+                            const pr = prototypes.find((x) => x.id === e.target.value);
+                            setNewPlot({
+                              ...newPlot,
+                              prototype_id: e.target.value,
+                              size_sqm: pr ? String(pr.plot_size_sqm) : newPlot.size_sqm,
+                              rate_per_sqm: pr ? String(pr.rate_per_sqm) : newPlot.rate_per_sqm,
+                              total_price: pr ? String(pr.base_price) : newPlot.total_price,
+                            });
+                          }}
+                          className="px-3 py-2 text-xs border border-border-light rounded-lg bg-canvas"
+                        >
+                          <option value="">-- Optional Prototype --</option>
+                          {prototypes.map((pr) => (
+                            <option key={pr.id} value={pr.id}>{pr.name}</option>
+                          ))}
+                        </select>
+                        <input
+                          type="number"
+                          required
+                          placeholder="Size (SQM)"
+                          value={newPlot.size_sqm}
+                          onChange={(e) => setNewPlot({ ...newPlot, size_sqm: e.target.value })}
+                          className="px-3 py-2 text-xs border border-border-light rounded-lg bg-canvas"
+                        />
+                        <input
+                          type="number"
+                          required
+                          placeholder="Rate / SQM (₦)"
+                          value={newPlot.rate_per_sqm}
+                          onChange={(e) => setNewPlot({ ...newPlot, rate_per_sqm: e.target.value })}
+                          className="px-3 py-2 text-xs border border-border-light rounded-lg bg-canvas"
+                        />
+                        <input
+                          type="number"
+                          required
+                          placeholder="Total Price (₦)"
+                          value={newPlot.total_price}
+                          onChange={(e) => setNewPlot({ ...newPlot, total_price: e.target.value })}
+                          className="px-3 py-2 text-xs border border-border-light rounded-lg bg-canvas"
+                        />
+                        <button
+                          type="submit"
+                          className="px-4 py-2 text-xs font-medium bg-purple-brand text-white rounded-lg"
+                        >
+                          Save Plot
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {editingPlotId && (
+                    <form
+                      onSubmit={handleSavePlotEdit}
+                      className="p-4 rounded-xl bg-purple-soft/40 border border-purple-brand/30 space-y-3"
+                    >
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-sm font-semibold text-charcoal">
+                          Edit Plot: {editPlot.plot_number}
+                        </h4>
+                        <button
+                          type="button"
+                          onClick={() => setEditingPlotId(null)}
+                          className="text-xs text-charcoal-muted hover:text-charcoal"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                      <div className="grid sm:grid-cols-4 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-medium text-charcoal mb-1">Plot Number *</label>
+                          <input
+                            required
+                            value={editPlot.plot_number}
+                            onChange={(e) => setEditPlot({ ...editPlot, plot_number: e.target.value })}
+                            className="w-full px-3 py-1.5 text-xs border border-border-light rounded-lg bg-canvas"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-charcoal mb-1">Street Name</label>
+                          <input
+                            value={editPlot.street_name}
+                            onChange={(e) => setEditPlot({ ...editPlot, street_name: e.target.value })}
+                            className="w-full px-3 py-1.5 text-xs border border-border-light rounded-lg bg-canvas"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-charcoal mb-1">SVG ID</label>
+                          <input
+                            value={editPlot.svg_id}
+                            onChange={(e) => setEditPlot({ ...editPlot, svg_id: e.target.value })}
+                            className="w-full px-3 py-1.5 text-xs border border-border-light rounded-lg bg-canvas"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-charcoal mb-1">Prototype</label>
+                          <select
+                            value={editPlot.prototype_id}
+                            onChange={(e) => setEditPlot({ ...editPlot, prototype_id: e.target.value })}
+                            className="w-full px-3 py-1.5 text-xs border border-border-light rounded-lg bg-canvas"
+                          >
+                            <option value="">-- None --</option>
+                            {prototypes.map((pr) => (
+                              <option key={pr.id} value={pr.id}>{pr.name}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-charcoal mb-1">Size (SQM) *</label>
+                          <input
+                            type="number"
+                            required
+                            value={editPlot.size_sqm}
+                            onChange={(e) => setEditPlot({ ...editPlot, size_sqm: e.target.value })}
+                            className="w-full px-3 py-1.5 text-xs border border-border-light rounded-lg bg-canvas"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-charcoal mb-1">Rate / SQM (₦)</label>
+                          <input
+                            type="number"
+                            value={editPlot.rate_per_sqm}
+                            onChange={(e) => setEditPlot({ ...editPlot, rate_per_sqm: e.target.value })}
+                            className="w-full px-3 py-1.5 text-xs border border-border-light rounded-lg bg-canvas"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-charcoal mb-1">Total Price (₦) *</label>
+                          <input
+                            type="number"
+                            required
+                            value={editPlot.total_price}
+                            onChange={(e) => setEditPlot({ ...editPlot, total_price: e.target.value })}
+                            className="w-full px-3 py-1.5 text-xs border border-border-light rounded-lg bg-canvas"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-charcoal mb-1">Status</label>
+                          <select
+                            value={editPlot.status}
+                            onChange={(e) => setEditPlot({ ...editPlot, status: e.target.value })}
+                            className="w-full px-3 py-1.5 text-xs border border-border-light rounded-lg bg-canvas"
+                          >
+                            <option value="available">Available</option>
+                            <option value="reserved">Reserved</option>
+                            <option value="pending">Pending</option>
+                            <option value="sold">Sold</option>
+                            <option value="revoked">Revoked</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-charcoal mb-1">Discount (₦)</label>
+                          <input
+                            type="number"
+                            value={editPlot.discount}
+                            onChange={(e) => setEditPlot({ ...editPlot, discount: e.target.value })}
+                            className="w-full px-3 py-1.5 text-xs border border-border-light rounded-lg bg-canvas"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-charcoal mb-1">Interest (₦)</label>
+                          <input
+                            type="number"
+                            value={editPlot.interest}
+                            onChange={(e) => setEditPlot({ ...editPlot, interest: e.target.value })}
+                            className="w-full px-3 py-1.5 text-xs border border-border-light rounded-lg bg-canvas"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-charcoal mb-1">Markup (₦)</label>
+                          <input
+                            type="number"
+                            value={editPlot.markup}
+                            onChange={(e) => setEditPlot({ ...editPlot, markup: e.target.value })}
+                            className="w-full px-3 py-1.5 text-xs border border-border-light rounded-lg bg-canvas"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex gap-2">
+                        <button
+                          type="submit"
+                          className="px-4 py-2 text-xs font-medium bg-purple-brand text-white rounded-lg"
+                        >
+                          Save Plot Changes
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingPlotId(null)}
+                          className="px-4 py-2 text-xs border border-border-light rounded-lg bg-canvas"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
                   <div className="overflow-x-auto max-h-96 overflow-y-auto border border-border-faint rounded-xl">
                     <table className="w-full text-sm">
                       <thead className="sticky top-0 bg-canvas-subtle border-b border-border-faint">
@@ -1131,7 +1925,14 @@ export default function EstatesManager() {
                             <td className="px-4 py-2.5 text-xs text-charcoal-muted">
                               {p.client_name || "—"}
                             </td>
-                            <td className="px-4 py-2.5 text-right">
+                            <td className="px-4 py-2.5 text-right space-x-2 whitespace-nowrap">
+                              <button
+                                onClick={() => startEditPlot(p)}
+                                className="text-charcoal-faint hover:text-purple-brand"
+                                title="Edit plot"
+                              >
+                                <Pencil size={13} />
+                              </button>
                               <button
                                 onClick={async () => {
                                   await apiFetch(
@@ -1141,6 +1942,7 @@ export default function EstatesManager() {
                                   loadEstates(selectedEstate.id);
                                 }}
                                 className="text-charcoal-faint hover:text-red-stat"
+                                title="Delete plot"
                               >
                                 <Trash2 size={13} />
                               </button>

@@ -1,6 +1,7 @@
 import Header from "@/components/landing/Header";
 import Footer from "@/components/landing/Footer";
 import ReferralTracker from "@/components/landing/ReferralTracker";
+import { CmsProvider } from "@/components/landing/CmsProvider";
 
 export default function MarketingLayout({
   children,
@@ -8,11 +9,13 @@ export default function MarketingLayout({
   children: React.ReactNode;
 }) {
   return (
-    <div className="min-h-screen bg-canvas">
-      <ReferralTracker />
-      <Header />
-      {children}
-      <Footer />
-    </div>
+    <CmsProvider>
+      <div className="min-h-screen bg-canvas">
+        <ReferralTracker />
+        <Header />
+        {children}
+        <Footer />
+      </div>
+    </CmsProvider>
   );
 }

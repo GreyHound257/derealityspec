@@ -272,7 +272,10 @@ async def soft_delete_staff(
     user.is_active = False
     await log_audit(db, current_user, "STAFF_DEACTIVATED", "user", user.id, {"full_name": user.full_name})
     await db.commit()
-    await db.refresh(user)
+    result = await db.execute(
+        select(User).options(selectinload(User.role)).where(User.id == user_id)
+    )
+    user = result.scalars().first()
     data = StaffResponse.model_validate(user)
     data.role_name = user.role.name if user.role else None
     return data

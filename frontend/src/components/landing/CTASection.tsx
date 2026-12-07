@@ -1,8 +1,11 @@
 "use client";
 import { motion } from 'framer-motion';
-import { ArrowRight, Phone, Mail } from 'lucide-react';
+import { ArrowRight, Phone, Mail, MapPin } from 'lucide-react';
+import { useCms } from './CmsProvider';
 
 export default function CTASection() {
+  const { settings } = useCms();
+
   return (
     <section id="investment" className="py-24 bg-canvas">
       <div className="max-w-7xl mx-auto px-6 lg:px-8">
@@ -22,8 +25,8 @@ export default function CTASection() {
               Ready to Secure Your Plot?
             </h2>
             <p className="text-canvas/60 font-light leading-relaxed mb-8 max-w-lg">
-              Speak with our team to explore available plots, review documentation, and begin
-              your land banking journey with De Reality Spec.
+              Speak with our team at {settings.company_name} to explore available plots, review documentation, and begin
+              your land banking journey.
             </p>
 
             <div className="flex flex-wrap gap-4 mb-10">
@@ -43,13 +46,17 @@ export default function CTASection() {
             </div>
 
             <div className="flex flex-wrap gap-6 pt-6 border-t border-canvas/10">
-              <div className="flex items-center gap-2 text-canvas/50">
+              <div className="flex items-center gap-2 text-canvas/60">
                 <Phone size={14} />
-                <span className="text-sm">+234 801 234 5678</span>
+                <span className="text-sm">{settings.contact_phone}</span>
               </div>
-              <div className="flex items-center gap-2 text-canvas/50">
+              <div className="flex items-center gap-2 text-canvas/60">
                 <Mail size={14} />
-                <span className="text-sm">invest@derealityspec.com</span>
+                <span className="text-sm">{settings.contact_email}</span>
+              </div>
+              <div className="flex items-center gap-2 text-canvas/60">
+                <MapPin size={14} />
+                <span className="text-sm">{settings.office_address}</span>
               </div>
             </div>
           </div>

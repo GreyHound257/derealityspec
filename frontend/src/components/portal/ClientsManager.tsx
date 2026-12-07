@@ -11,6 +11,7 @@ import {
   Check,
   X,
   Trash2,
+  Pencil,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { fmtNgn, fmtDate } from "@/lib/format";
@@ -171,6 +172,70 @@ export default function ClientsManager() {
     payment_method: "Bank Transfer",
     notes: "",
   });
+
+  // Edit Client Profile
+  const [editingClient, setEditingClient] = useState(false);
+  const [editClientForm, setEditClientForm] = useState({
+    full_name: "",
+    email: "",
+    phone: "",
+    address: "",
+    permanent_address: "",
+    office_address: "",
+    marital_status: "",
+    occupation: "",
+    dob: "",
+    next_of_kin_name: "",
+    next_of_kin_phone: "",
+    next_of_kin_address: "",
+  });
+
+  const startEditClient = (c: Client) => {
+    setEditClientForm({
+      full_name: c.full_name,
+      email: c.email,
+      phone: c.phone || "",
+      address: c.address || "",
+      permanent_address: c.permanent_address || "",
+      office_address: c.office_address || "",
+      marital_status: c.marital_status || "",
+      occupation: c.occupation || "",
+      dob: c.dob || "",
+      next_of_kin_name: c.next_of_kin_name || "",
+      next_of_kin_phone: c.next_of_kin_phone || "",
+      next_of_kin_address: c.next_of_kin_address || "",
+    });
+    setEditingClient(true);
+  };
+
+  const handleSaveClientEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedClient) return;
+    try {
+      await apiFetch(`/clients/${selectedClient.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          full_name: editClientForm.full_name,
+          email: editClientForm.email,
+          phone: editClientForm.phone || null,
+          address: editClientForm.address || null,
+          permanent_address: editClientForm.permanent_address || null,
+          office_address: editClientForm.office_address || null,
+          marital_status: editClientForm.marital_status || null,
+          occupation: editClientForm.occupation || null,
+          dob: editClientForm.dob || null,
+          next_of_kin_name: editClientForm.next_of_kin_name || null,
+          next_of_kin_phone: editClientForm.next_of_kin_phone || null,
+          next_of_kin_address: editClientForm.next_of_kin_address || null,
+        }),
+      });
+      notify("ok", "Client profile updated");
+      setEditingClient(false);
+      await loadClients(selectedClient.id);
+    } catch (e: unknown) {
+      notify("err", e instanceof Error ? e.message : "Failed to update client");
+    }
+  };
 
   const notify = (type: "ok" | "err", text: string) => {
     setMsg({ type, text });
@@ -706,6 +771,114 @@ export default function ClientsManager() {
 
               {/* Profile Tab */}
               {tab === "profile" && (
+                editingClient ? (
+                  <form onSubmit={handleSaveClientEdit} className="p-6 space-y-4">
+                    <div className="flex items-center justify-between border-b border-border-faint pb-2">
+                      <h4 className="text-sm font-semibold text-charcoal">
+                        Edit Client Profile
+                      </h4>
+                      <button
+                        type="button"
+                        onClick={() => setEditingClient(false)}
+                        className="text-xs text-charcoal-muted"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                    <div className="grid sm:grid-cols-2 gap-3 text-sm">
+                      <input
+                        required
+                        placeholder="Full Name *"
+                        value={editClientForm.full_name}
+                        onChange={(e) => setEditClientForm({ ...editClientForm, full_name: e.target.value })}
+                        className="px-3 py-2 border border-border-light rounded-lg"
+                      />
+                      <input
+                        required
+                        type="email"
+                        placeholder="Email *"
+                        value={editClientForm.email}
+                        onChange={(e) => setEditClientForm({ ...editClientForm, email: e.target.value })}
+                        className="px-3 py-2 border border-border-light rounded-lg"
+                      />
+                      <input
+                        placeholder="Phone"
+                        value={editClientForm.phone}
+                        onChange={(e) => setEditClientForm({ ...editClientForm, phone: e.target.value })}
+                        className="px-3 py-2 border border-border-light rounded-lg"
+                      />
+                      <input
+                        placeholder="Home Address"
+                        value={editClientForm.address}
+                        onChange={(e) => setEditClientForm({ ...editClientForm, address: e.target.value })}
+                        className="px-3 py-2 border border-border-light rounded-lg"
+                      />
+                      <input
+                        placeholder="Permanent Address"
+                        value={editClientForm.permanent_address}
+                        onChange={(e) => setEditClientForm({ ...editClientForm, permanent_address: e.target.value })}
+                        className="px-3 py-2 border border-border-light rounded-lg"
+                      />
+                      <input
+                        placeholder="Office Address"
+                        value={editClientForm.office_address}
+                        onChange={(e) => setEditClientForm({ ...editClientForm, office_address: e.target.value })}
+                        className="px-3 py-2 border border-border-light rounded-lg"
+                      />
+                      <input
+                        placeholder="Marital Status"
+                        value={editClientForm.marital_status}
+                        onChange={(e) => setEditClientForm({ ...editClientForm, marital_status: e.target.value })}
+                        className="px-3 py-2 border border-border-light rounded-lg"
+                      />
+                      <input
+                        placeholder="Occupation"
+                        value={editClientForm.occupation}
+                        onChange={(e) => setEditClientForm({ ...editClientForm, occupation: e.target.value })}
+                        className="px-3 py-2 border border-border-light rounded-lg"
+                      />
+                      <input
+                        placeholder="Date of Birth (YYYY-MM-DD)"
+                        value={editClientForm.dob}
+                        onChange={(e) => setEditClientForm({ ...editClientForm, dob: e.target.value })}
+                        className="px-3 py-2 border border-border-light rounded-lg"
+                      />
+                      <input
+                        placeholder="Next of Kin Name"
+                        value={editClientForm.next_of_kin_name}
+                        onChange={(e) => setEditClientForm({ ...editClientForm, next_of_kin_name: e.target.value })}
+                        className="px-3 py-2 border border-border-light rounded-lg"
+                      />
+                      <input
+                        placeholder="Next of Kin Phone"
+                        value={editClientForm.next_of_kin_phone}
+                        onChange={(e) => setEditClientForm({ ...editClientForm, next_of_kin_phone: e.target.value })}
+                        className="px-3 py-2 border border-border-light rounded-lg"
+                      />
+                      <input
+                        placeholder="Next of Kin Address"
+                        value={editClientForm.next_of_kin_address}
+                        onChange={(e) => setEditClientForm({ ...editClientForm, next_of_kin_address: e.target.value })}
+                        className="px-3 py-2 border border-border-light rounded-lg"
+                      />
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="submit"
+                        className="px-4 py-2 text-xs font-medium bg-purple-brand text-white rounded-lg"
+                      >
+                        Save Profile
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingClient(false)}
+                        className="px-4 py-2 text-xs border border-border-light rounded-lg"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                ) : (
                 <div className="p-6 grid sm:grid-cols-2 gap-6 text-sm">
                   <div className="space-y-3">
                     {[
@@ -760,7 +933,13 @@ export default function ClientsManager() {
                       </div>
                     ))}
                   </div>
-                  <div className="sm:col-span-2 flex justify-end pt-2">
+                  <div className="sm:col-span-2 flex justify-between items-center pt-2">
+                    <button
+                      onClick={() => startEditClient(selectedClient)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-purple-brand text-white rounded-lg"
+                    >
+                      <Pencil size={13} /> Edit Profile
+                    </button>
                     <button
                       onClick={async () => {
                         if (!confirm("Delete this client?")) return;
@@ -776,6 +955,7 @@ export default function ClientsManager() {
                     </button>
                   </div>
                 </div>
+                )
               )}
 
               {/* New Property Sale Tab */}

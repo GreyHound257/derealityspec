@@ -10,6 +10,7 @@ import {
   Plus,
   Check,
   X,
+  Pencil,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { fmtDateTime } from "@/lib/format";
@@ -104,6 +105,51 @@ export default function StaffAndTasks({
     subject: "",
     body: "",
   });
+
+  const [editingStaffId, setEditingStaffId] = useState<string | null>(null);
+  const [editStaffForm, setEditStaffForm] = useState({
+    full_name: "",
+    phone: "",
+    department: "",
+    role_id: "",
+    referral_code: "",
+    is_active: true,
+  });
+
+  const startEditStaff = (s: StaffMember) => {
+    setEditingStaffId(s.id);
+    setEditStaffForm({
+      full_name: s.full_name,
+      phone: s.phone || "",
+      department: s.department || "",
+      role_id: s.role_id || "",
+      referral_code: s.referral_code || "",
+      is_active: s.is_active,
+    });
+  };
+
+  const handleSaveStaffEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingStaffId) return;
+    try {
+      await apiFetch(`/staff/${editingStaffId}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          full_name: editStaffForm.full_name,
+          phone: editStaffForm.phone || null,
+          department: editStaffForm.department || null,
+          role_id: editStaffForm.role_id || null,
+          referral_code: editStaffForm.referral_code || null,
+          is_active: editStaffForm.is_active,
+        }),
+      });
+      notify("ok", "Staff member updated");
+      setEditingStaffId(null);
+      await loadAll();
+    } catch (e: unknown) {
+      notify("err", e instanceof Error ? e.message : "Update failed");
+    }
+  };
 
   useEffect(() => {
     setTab(initialSection);
@@ -392,7 +438,69 @@ export default function StaffAndTasks({
             </button>
           </form>
 
-          <div className="lg:col-span-8 bg-canvas rounded-xl border border-border-light overflow-hidden">
+          <div className="lg:col-span-8 space-y-4">
+            {editingStaffId && (
+              <form
+                onSubmit={handleSaveStaffEdit}
+                className="bg-purple-soft/40 rounded-xl border border-purple-brand/30 p-4 space-y-3"
+              >
+                <div className="flex items-center justify-between">
+                  <h4 className="text-sm font-semibold text-charcoal">Edit Staff Member</h4>
+                  <button type="button" onClick={() => setEditingStaffId(null)} className="text-xs text-charcoal-muted">
+                    Cancel
+                  </button>
+                </div>
+                <div className="grid sm:grid-cols-3 gap-2.5 text-sm">
+                  <input
+                    required
+                    placeholder="Full Name"
+                    value={editStaffForm.full_name}
+                    onChange={(e) => setEditStaffForm({ ...editStaffForm, full_name: e.target.value })}
+                    className="px-3 py-1.5 border border-border-light rounded-lg bg-canvas"
+                  />
+                  <input
+                    placeholder="Phone"
+                    value={editStaffForm.phone}
+                    onChange={(e) => setEditStaffForm({ ...editStaffForm, phone: e.target.value })}
+                    className="px-3 py-1.5 border border-border-light rounded-lg bg-canvas"
+                  />
+                  <input
+                    placeholder="Department"
+                    value={editStaffForm.department}
+                    onChange={(e) => setEditStaffForm({ ...editStaffForm, department: e.target.value })}
+                    className="px-3 py-1.5 border border-border-light rounded-lg bg-canvas"
+                  />
+                  <select
+                    value={editStaffForm.role_id}
+                    onChange={(e) => setEditStaffForm({ ...editStaffForm, role_id: e.target.value })}
+                    className="px-3 py-1.5 border border-border-light rounded-lg bg-canvas"
+                  >
+                    <option value="">-- Select Role --</option>
+                    {roles.map((r) => (
+                      <option key={r.id} value={r.id}>{r.name}</option>
+                    ))}
+                  </select>
+                  <input
+                    placeholder="Referral Code"
+                    value={editStaffForm.referral_code}
+                    onChange={(e) => setEditStaffForm({ ...editStaffForm, referral_code: e.target.value })}
+                    className="px-3 py-1.5 border border-border-light rounded-lg bg-canvas"
+                  />
+                  <label className="inline-flex items-center gap-2 text-xs text-charcoal px-2">
+                    <input
+                      type="checkbox"
+                      checked={editStaffForm.is_active}
+                      onChange={(e) => setEditStaffForm({ ...editStaffForm, is_active: e.target.checked })}
+                    />
+                    Active Account
+                  </label>
+                </div>
+                <button type="submit" className="px-4 py-1.5 text-xs font-medium bg-purple-brand text-white rounded-lg">
+                  Save Staff Changes
+                </button>
+              </form>
+            )}
+            <div className="bg-canvas rounded-xl border border-border-light overflow-hidden">
             <table className="w-full text-sm">
               <thead className="bg-canvas-subtle border-b border-border-faint">
                 <tr>
@@ -402,6 +510,7 @@ export default function StaffAndTasks({
                     "Role",
                     "Referral Code",
                     "Status",
+                    "",
                   ].map((h) => (
                     <th
                       key={h}
@@ -444,10 +553,20 @@ export default function StaffAndTasks({
                         {s.is_active ? "Active" : "Disabled"}
                       </span>
                     </td>
+                    <td className="px-4 py-3 text-right">
+                      <button
+                        onClick={() => startEditStaff(s)}
+                        className="text-charcoal-faint hover:text-purple-brand"
+                        title="Edit staff member"
+                      >
+                        <Pencil size={13} />
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
+          </div>
           </div>
         </div>
       )}

@@ -5,7 +5,7 @@ from sqlalchemy.orm import selectinload
 from core.database import get_db
 from core.security import get_current_user
 from core.config import UPLOAD_DIR
-from core.gdrive import is_gdrive_configured, upload_bytes_to_drive
+from core.gdrive import try_upload_bytes_to_drive
 from core.audit import log_audit
 from models.all import Estate, EstatePrototype, Plot, PlotStatus, Payment, PaymentStatus, User
 from schemas.estates import (
@@ -13,8 +13,10 @@ from schemas.estates import (
     EstateUpdate,
     EstateResponse,
     PrototypeCreate,
+    PrototypeUpdate,
     PrototypeResponse,
     PlotCreate,
+    PlotUpdate,
     BulkPlotsCreate,
     PlotResponse,
     PlotStatusUpdate,
@@ -239,6 +241,20 @@ async def get_estate(
     return _serialize_estate(estate)
 
 
+async def _reload_estate(db: AsyncSession, estate_id: UUID) -> Estate:
+    res = await db.execute(
+        select(Estate).options(selectinload(Estate.plots)).where(Estate.id == estate_id)
+    )
+    return res.scalars().first()
+
+
+async def _reload_plot(db: AsyncSession, plot_id: UUID) -> Plot:
+    res = await db.execute(
+        select(Plot).options(selectinload(Plot.client), selectinload(Plot.prototype)).where(Plot.id == plot_id)
+    )
+    return res.scalars().first()
+
+
 @router.patch("/{estate_id}", response_model=EstateResponse)
 async def update_estate(
     estate_id: UUID,
@@ -246,10 +262,7 @@ async def update_estate(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    result = await db.execute(
-        select(Estate).options(selectinload(Estate.plots)).where(Estate.id == estate_id)
-    )
-    estate = result.scalars().first()
+    estate = await _reload_estate(db, estate_id)
     if not estate:
         raise HTTPException(status_code=404, detail="Estate not found")
 
@@ -258,8 +271,7 @@ async def update_estate(
 
     await log_audit(db, current_user, "ESTATE_UPDATED", "estate", estate.id, {"name": estate.name})
     await db.commit()
-    await db.refresh(estate)
-    return _serialize_estate(estate)
+    return _serialize_estate(await _reload_estate(db, estate_id))
 
 
 @router.post("/{estate_id}/svg", response_model=EstateResponse)
@@ -269,11 +281,8 @@ async def upload_estate_svg(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Upload an SVG master plan for an estate."""
-    result = await db.execute(
-        select(Estate).options(selectinload(Estate.plots)).where(Estate.id == estate_id)
-    )
-    estate = result.scalars().first()
+    """Upload an SVG master plan for an estate (stored in DB + best-effort archive in Drive/local)."""
+    estate = await _reload_estate(db, estate_id)
     if not estate:
         raise HTTPException(status_code=404, detail="Estate not found")
 
@@ -283,17 +292,26 @@ async def upload_estate_svg(
         raise HTTPException(status_code=400, detail="Uploaded file must be a valid SVG")
 
     estate.svg_master_plan = svg_text
-    if is_gdrive_configured():
-        upload_bytes_to_drive(
-            raw,
-            f"{estate.name.replace(' ', '_')}-masterplan.svg",
-            "image/svg+xml",
-            subfolder="estates",
-        )
-    await log_audit(db, current_user, "ESTATE_SVG_UPLOADED", "estate", estate.id, {"filename": file.filename})
+    safe_name = f"{estate.name.replace(' ', '_')}-masterplan.svg"
+    meta, drive_warning = try_upload_bytes_to_drive(
+        raw,
+        safe_name,
+        "image/svg+xml",
+        subfolder="estates",
+    )
+    if not meta:
+        (UPLOAD_DIR / "estates" / safe_name).write_bytes(raw)
+
+    await log_audit(
+        db,
+        current_user,
+        "ESTATE_SVG_UPLOADED",
+        "estate",
+        estate.id,
+        {"filename": file.filename, "drive_warning": drive_warning},
+    )
     await db.commit()
-    await db.refresh(estate)
-    return _serialize_estate(estate)
+    return _serialize_estate(await _reload_estate(db, estate_id))
 
 
 @router.post("/{estate_id}/image", response_model=EstateResponse)
@@ -303,13 +321,10 @@ async def upload_estate_image(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Upload an estate showcase photo to Google Drive (if configured) or local uploads."""
+    """Upload an estate showcase photo to Google Drive (if writable) or local uploads."""
     import uuid as _uuid
 
-    result = await db.execute(
-        select(Estate).options(selectinload(Estate.plots)).where(Estate.id == estate_id)
-    )
-    estate = result.scalars().first()
+    estate = await _reload_estate(db, estate_id)
     if not estate:
         raise HTTPException(status_code=404, detail="Estate not found")
 
@@ -319,13 +334,13 @@ async def upload_estate_image(
 
     raw = await file.read()
     filename = f"estate-{_uuid.uuid4().hex}.{ext}"
-    if is_gdrive_configured():
-        meta = upload_bytes_to_drive(
-            raw,
-            filename,
-            file.content_type or f"image/{ext}",
-            subfolder="estates",
-        )
+    meta, _ = try_upload_bytes_to_drive(
+        raw,
+        filename,
+        file.content_type or f"image/{ext}",
+        subfolder="estates",
+    )
+    if meta:
         estate.image_url = f"/api/v1/storage/drive/{meta['id']}"
     else:
         dest = UPLOAD_DIR / "estates" / filename
@@ -334,8 +349,7 @@ async def upload_estate_image(
 
     await log_audit(db, current_user, "ESTATE_IMAGE_UPLOADED", "estate", estate.id, {"url": estate.image_url})
     await db.commit()
-    await db.refresh(estate)
-    return _serialize_estate(estate)
+    return _serialize_estate(await _reload_estate(db, estate_id))
 
 
 @router.delete("/{estate_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -385,6 +399,37 @@ async def create_prototype(
     await db.commit()
     await db.refresh(new_proto)
     return new_proto
+
+
+@router.patch("/{estate_id}/prototypes/{proto_id}", response_model=PrototypeResponse)
+async def update_prototype(
+    estate_id: UUID,
+    proto_id: UUID,
+    update: PrototypeUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    res = await db.execute(
+        select(EstatePrototype).where(EstatePrototype.id == proto_id, EstatePrototype.estate_id == estate_id)
+    )
+    proto = res.scalars().first()
+    if not proto:
+        raise HTTPException(status_code=404, detail="Prototype not found")
+
+    for field, value in update.model_dump(exclude_unset=True).items():
+        setattr(proto, field, value)
+
+    await log_audit(
+        db,
+        current_user,
+        "PROTOTYPE_UPDATED",
+        "prototype",
+        proto.id,
+        {"name": proto.name, "estate_id": str(estate_id)},
+    )
+    await db.commit()
+    await db.refresh(proto)
+    return proto
 
 
 @router.delete("/{estate_id}/prototypes/{proto_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -496,6 +541,51 @@ async def bulk_create_plots(
         .order_by(Plot.plot_number.asc())
     )
     return [_serialize_plot(p) for p in res.scalars().all()]
+
+
+@router.patch("/{estate_id}/plots/{plot_id}", response_model=PlotResponse)
+async def update_plot(
+    estate_id: UUID,
+    plot_id: UUID,
+    update: PlotUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    result = await db.execute(
+        select(Plot)
+        .options(selectinload(Plot.client), selectinload(Plot.prototype))
+        .where(Plot.id == plot_id, Plot.estate_id == estate_id)
+    )
+    plot = result.scalars().first()
+    if not plot:
+        raise HTTPException(status_code=404, detail="Plot not found")
+
+    data = update.model_dump(exclude_unset=True)
+    if "status" in data and data["status"] is not None:
+        try:
+            data["status"] = PlotStatus(str(data["status"]).lower())
+        except ValueError:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid status '{data['status']}'. Must be one of: available, reserved, pending, sold, revoked",
+            )
+
+    for field, value in data.items():
+        setattr(plot, field, value)
+
+    if plot.status in (PlotStatus.AVAILABLE, PlotStatus.REVOKED) and "client_id" not in data:
+        plot.client_id = None
+
+    await log_audit(
+        db,
+        current_user,
+        "PLOT_UPDATED",
+        "plot",
+        plot.id,
+        {"plot_number": plot.plot_number, "fields": list(data.keys())},
+    )
+    await db.commit()
+    return _serialize_plot(await _reload_plot(db, plot_id))
 
 
 @router.patch("/{estate_id}/plots/{plot_id}/status", response_model=PlotResponse)

@@ -6,7 +6,7 @@ from core.gdrive import (
     is_gdrive_configured,
     list_drive_files,
     read_bytes_from_drive,
-    upload_bytes_to_drive,
+    try_upload_bytes_to_drive,
 )
 from models.all import User
 import uuid
@@ -73,8 +73,8 @@ async def upload_to_drive_endpoint(
     filename = file.filename or f"upload-{uuid.uuid4().hex}"
     mime_type = file.content_type or mimetypes.guess_type(filename)[0] or "application/octet-stream"
 
-    if is_gdrive_configured():
-        meta = upload_bytes_to_drive(raw, filename, mime_type, subfolder=subfolder)
+    meta, drive_warning = try_upload_bytes_to_drive(raw, filename, mime_type, subfolder=subfolder)
+    if meta:
         return {
             "storage": "google_drive",
             "file_id": meta["id"],
@@ -91,4 +91,5 @@ async def upload_to_drive_endpoint(
         "storage": "local",
         "filename": filename,
         "url": f"/uploads/{saved_name}",
+        "warning": drive_warning,
     }

@@ -10,6 +10,7 @@ import {
   RotateCcw,
   Check,
   AlertCircle,
+  Pencil,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { fmtNgn } from "@/lib/format";
@@ -27,12 +28,16 @@ interface EstateOption {
 interface PlotItem {
   id: string;
   estate_id: string;
+  prototype_id?: string;
   plot_number: string;
   street_name?: string;
   svg_id?: string;
   size_sqm: number;
   rate_per_sqm: number;
   total_price: number;
+  discount?: number;
+  interest?: number;
+  markup?: number;
   status: PlotStatus;
   client_id?: string;
   client_name?: string;
@@ -95,7 +100,68 @@ export default function PlotTracker() {
   const [saving, setSaving] = useState(false);
   const [assignClientId, setAssignClientId] = useState("");
   const [feedback, setFeedback] = useState("");
+  const [editingDetails, setEditingDetails] = useState(false);
+  const [plotForm, setPlotForm] = useState({
+    plot_number: "",
+    street_name: "",
+    svg_id: "",
+    size_sqm: "",
+    rate_per_sqm: "",
+    total_price: "",
+    discount: "0",
+    interest: "0",
+    markup: "0",
+  });
   const svgHostRef = useRef<HTMLDivElement>(null);
+
+  const openPlotDetailsEdit = (p: PlotItem) => {
+    setPlotForm({
+      plot_number: p.plot_number,
+      street_name: p.street_name || "",
+      svg_id: p.svg_id || p.plot_number,
+      size_sqm: String(p.size_sqm),
+      rate_per_sqm: String(p.rate_per_sqm),
+      total_price: String(p.total_price),
+      discount: String(p.discount ?? 0),
+      interest: String(p.interest ?? 0),
+      markup: String(p.markup ?? 0),
+    });
+    setEditingDetails(true);
+  };
+
+  const handleSavePlotDetails = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedPlot || !activeEstateId) return;
+    setSaving(true);
+    setFeedback("");
+    try {
+      const updated: PlotItem = await apiFetch(
+        `/estates/${activeEstateId}/plots/${selectedPlot.id}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({
+            plot_number: plotForm.plot_number,
+            street_name: plotForm.street_name || null,
+            svg_id: plotForm.svg_id || plotForm.plot_number,
+            size_sqm: Number(plotForm.size_sqm) || 0,
+            rate_per_sqm: Number(plotForm.rate_per_sqm) || 0,
+            total_price: Number(plotForm.total_price) || 0,
+            discount: Number(plotForm.discount) || 0,
+            interest: Number(plotForm.interest) || 0,
+            markup: Number(plotForm.markup) || 0,
+          }),
+        }
+      );
+      setPlots((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
+      setSelectedPlot(updated);
+      setEditingDetails(false);
+      setFeedback(`Plot ${updated.plot_number} details saved`);
+    } catch (e: unknown) {
+      setFeedback(e instanceof Error ? e.message : "Failed to save plot details");
+    } finally {
+      setSaving(false);
+    }
+  };
 
   useEffect(() => {
     Promise.all([apiFetch("/estates/"), apiFetch("/clients/")])
@@ -525,6 +591,86 @@ export default function PlotTracker() {
                         {selectedPlot.client_name}
                       </span>
                     </div>
+                  )}
+                </div>
+
+                <div className="pt-2">
+                  {!editingDetails ? (
+                    <button
+                      type="button"
+                      onClick={() => openPlotDetailsEdit(selectedPlot)}
+                      className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-3 text-xs font-medium border border-border-light rounded-lg text-charcoal hover:bg-canvas-subtle"
+                    >
+                      <Pencil size={12} />
+                      Edit Plot Details
+                    </button>
+                  ) : (
+                    <form
+                      onSubmit={handleSavePlotDetails}
+                      className="p-3 rounded-lg bg-canvas-subtle border border-border-light space-y-2"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-semibold uppercase text-charcoal">Edit Plot</span>
+                        <button
+                          type="button"
+                          onClick={() => setEditingDetails(false)}
+                          className="text-[11px] text-charcoal-muted"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                      <input
+                        required
+                        placeholder="Plot Number"
+                        value={plotForm.plot_number}
+                        onChange={(e) => setPlotForm({ ...plotForm, plot_number: e.target.value })}
+                        className="w-full px-2.5 py-1.5 text-xs border border-border-light rounded bg-canvas"
+                      />
+                      <input
+                        placeholder="Street Name"
+                        value={plotForm.street_name}
+                        onChange={(e) => setPlotForm({ ...plotForm, street_name: e.target.value })}
+                        className="w-full px-2.5 py-1.5 text-xs border border-border-light rounded bg-canvas"
+                      />
+                      <input
+                        placeholder="SVG Element ID"
+                        value={plotForm.svg_id}
+                        onChange={(e) => setPlotForm({ ...plotForm, svg_id: e.target.value })}
+                        className="w-full px-2.5 py-1.5 text-xs border border-border-light rounded bg-canvas"
+                      />
+                      <div className="grid grid-cols-2 gap-2">
+                        <input
+                          type="number"
+                          required
+                          placeholder="Size (SQM)"
+                          value={plotForm.size_sqm}
+                          onChange={(e) => setPlotForm({ ...plotForm, size_sqm: e.target.value })}
+                          className="px-2.5 py-1.5 text-xs border border-border-light rounded bg-canvas"
+                        />
+                        <input
+                          type="number"
+                          placeholder="Rate / SQM"
+                          value={plotForm.rate_per_sqm}
+                          onChange={(e) => setPlotForm({ ...plotForm, rate_per_sqm: e.target.value })}
+                          className="px-2.5 py-1.5 text-xs border border-border-light rounded bg-canvas"
+                        />
+                      </div>
+                      <input
+                        type="number"
+                        required
+                        placeholder="Total Price (₦)"
+                        value={plotForm.total_price}
+                        onChange={(e) => setPlotForm({ ...plotForm, total_price: e.target.value })}
+                        className="w-full px-2.5 py-1.5 text-xs border border-border-light rounded bg-canvas"
+                      />
+                      <button
+                        type="submit"
+                        disabled={saving}
+                        className="w-full py-1.5 text-xs font-medium bg-purple-brand text-white rounded"
+                      >
+                        Save Details
+                      </button>
+                    </form>
                   )}
                 </div>
 

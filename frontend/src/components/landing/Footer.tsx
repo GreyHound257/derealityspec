@@ -1,6 +1,11 @@
+"use client";
+
 import Link from "next/link";
+import { useCms } from "./CmsProvider";
 
 export default function Footer() {
+  const { settings, pages } = useCms();
+
   return (
     <footer id="contact" className="border-t border-border-light bg-canvas-subtle">
       <div className="max-w-7xl mx-auto px-6 lg:px-8 py-12">
@@ -13,11 +18,16 @@ export default function Footer() {
                 className="w-7 h-7 object-contain"
               />
               <span className="font-display text-base text-charcoal">
-                De Reality Spec
+                {settings.company_name}
               </span>
             </div>
-            <p className="text-sm text-charcoal-muted font-light leading-relaxed">
-              Premium land banking and real estate development across Nigeria&apos;s high-growth corridors.
+            <p className="text-sm text-charcoal-muted font-light leading-relaxed mb-3">
+              {settings.tagline}
+            </p>
+            <p className="text-xs text-charcoal-faint leading-relaxed">
+              {settings.office_address}
+              <br />
+              {settings.contact_phone} · {settings.contact_email}
             </p>
           </div>
           <div>
@@ -72,6 +82,7 @@ export default function Footer() {
               {[
                 { label: "REMS Portal Login", href: "/portal/login" },
                 { label: "REMS Dashboard", href: "/portal" },
+                ...pages.map((p) => ({ label: p.title, href: `/pages/${p.slug}` })),
               ].map((l) => (
                 <li key={l.label}>
                   <Link
@@ -87,7 +98,7 @@ export default function Footer() {
         </div>
         <div className="mt-12 pt-6 border-t border-border-faint flex flex-wrap justify-between items-center gap-4">
           <p className="text-xs text-charcoal-faint">
-            © 2026 De Reality Spec Ltd. All rights reserved.
+            © 2026 {settings.company_name}. All rights reserved.
           </p>
           <Link
             href="/portal"

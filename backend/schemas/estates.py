@@ -18,6 +18,20 @@ class PrototypeCreate(BaseModel):
     infrastructure_levy: float = 0.0
 
 
+class PrototypeUpdate(BaseModel):
+    name: Optional[str] = None
+    nickname: Optional[str] = None
+    bedspace: Optional[int] = None
+    bathroom: Optional[int] = None
+    parking_space: Optional[int] = None
+    kitchen: Optional[int] = None
+    plot_size_sqm: Optional[float] = None
+    rate_per_sqm: Optional[float] = None
+    base_price: Optional[float] = None
+    development_levy: Optional[float] = None
+    infrastructure_levy: Optional[float] = None
+
+
 class PrototypeResponse(PrototypeCreate):
     model_config = ConfigDict(from_attributes=True)
     id: UUID
@@ -96,6 +110,21 @@ class BulkPlotsCreate(BaseModel):
     size_sqm: float = 500.0
     rate_per_sqm: float
     total_price: float
+
+
+class PlotUpdate(BaseModel):
+    plot_number: Optional[str] = None
+    prototype_id: Optional[UUID] = None
+    street_name: Optional[str] = None
+    svg_id: Optional[str] = None
+    size_sqm: Optional[float] = None
+    rate_per_sqm: Optional[float] = None
+    total_price: Optional[float] = None
+    discount: Optional[float] = None
+    interest: Optional[float] = None
+    markup: Optional[float] = None
+    status: Optional[str] = None
+    client_id: Optional[UUID] = None
 
 
 class PlotStatusUpdate(BaseModel):

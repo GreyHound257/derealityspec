@@ -5,7 +5,7 @@ from sqlalchemy.orm import selectinload
 from core.database import get_db
 from core.security import get_current_user
 from core.config import UPLOAD_DIR
-from core.gdrive import is_gdrive_configured, upload_bytes_to_drive
+from core.gdrive import try_upload_bytes_to_drive
 from core.audit import log_audit
 from models.all import (
     Payment,
@@ -70,13 +70,13 @@ async def upload_receipt(file: UploadFile = File(...)):
         "pdf": "application/pdf",
     }
 
-    if is_gdrive_configured():
-        meta = upload_bytes_to_drive(
-            content,
-            filename,
-            mime_map.get(ext, "application/octet-stream"),
-            subfolder="receipts",
-        )
+    meta, drive_warning = try_upload_bytes_to_drive(
+        content,
+        filename,
+        mime_map.get(ext, "application/octet-stream"),
+        subfolder="receipts",
+    )
+    if meta:
         return {
             "storage": "google_drive",
             "file_id": meta["id"],
@@ -87,7 +87,7 @@ async def upload_receipt(file: UploadFile = File(...)):
 
     dest = UPLOAD_DIR / "receipts" / filename
     dest.write_bytes(content)
-    return {"storage": "local", "url": f"/uploads/receipts/{filename}", "filename": filename}
+    return {"storage": "local", "url": f"/uploads/receipts/{filename}", "filename": filename, "warning": drive_warning}
 
 
 @router.get("/", response_model=List[PaymentResponse])
@@ -291,8 +291,16 @@ async def reject_payment(
 
     await log_audit(db, current_user, "PAYMENT_REJECTED", "payment", p.id, {"amount": p.amount})
     await db.commit()
-    await db.refresh(p)
-    return _serialize_payment(p)
+    res = await db.execute(
+        select(Payment)
+        .options(
+            selectinload(Payment.payment_client),
+            selectinload(Payment.user),
+            selectinload(Payment.plot).selectinload(Plot.estate),
+        )
+        .where(Payment.id == payment_id)
+    )
+    return _serialize_payment(res.scalars().first())
 
 
 # ─── Office Expenses ──────────────────────────────────────────────────────────
