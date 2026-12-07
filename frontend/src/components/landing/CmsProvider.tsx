@@ -26,10 +26,15 @@ export interface PublicCmsPage {
 export interface PublicEstateSummary {
   id: string;
   name: string;
+  location?: string;
   total_land_size_sqm: number;
   size_unit: string;
+  title_document?: string;
+  features?: string[];
+  image_url?: string;
   total_plots: number;
   available_plots: number;
+  starting_price: number;
 }
 
 interface CmsContextValue {

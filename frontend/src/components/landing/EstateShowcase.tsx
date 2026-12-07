@@ -1,69 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
 import { MapPin, Maximize2, Tag, ArrowUpRight, CheckCircle2 } from "lucide-react";
-import { apiFetch } from "@/lib/api";
 import { fmtNgn } from "@/lib/format";
-
-interface PublicEstate {
-  id: string;
-  name: string;
-  location?: string;
-  total_land_size_sqm: number;
-  size_unit: string;
-  title_document?: string;
-  features?: string[];
-  image_url?: string;
-  total_plots: number;
-  available_plots: number;
-  starting_price: number;
-}
-
-const fallbackEstates: PublicEstate[] = [
-  {
-    id: "royal-gardens",
-    name: "Royal Gardens Estate",
-    location: "Ibeju-Lekki, Lagos",
-    total_land_size_sqm: 60000,
-    size_unit: "SQM",
-    title_document: "Governor's Consent",
-    starting_price: 8500000,
-    available_plots: 24,
-    total_plots: 24,
-    image_url: "/images/estate-showcase.jpg",
-    features: ["Gated Community", "Perimeter Fencing", "Survey-Backed", "Road Network"],
-  },
-  {
-    id: "emerald-city",
-    name: "Emerald City Estate",
-    location: "Epe, Lagos",
-    total_land_size_sqm: 100000,
-    size_unit: "SQM",
-    title_document: "Government Allocation / C of O",
-    starting_price: 5200000,
-    available_plots: 24,
-    total_plots: 24,
-    image_url: "/images/hero-estate.jpg",
-    features: ["Dry Land", "Instant Allocation", "Drainage System", "Near Expressway"],
-  },
-];
+import { useCms } from "./CmsProvider";
 
 export default function EstateShowcase() {
-  const [estates, setEstates] = useState<PublicEstate[]>(fallbackEstates);
-
-  useEffect(() => {
-    apiFetch("/estates/public")
-      .then((data: PublicEstate[]) => {
-        if (Array.isArray(data) && data.length > 0) {
-          setEstates(data);
-        }
-      })
-      .catch(() => {
-        // fallback already loaded
-      });
-  }, []);
+  const { estates, loaded } = useCms();
 
   return (
     <section id="estates" className="py-24 bg-canvas">
@@ -87,6 +31,31 @@ export default function EstateShowcase() {
           </p>
         </motion.div>
 
+        {!loaded ? (
+          <div className="grid md:grid-cols-2 gap-6">
+            {[1, 2].map((skeleton) => (
+              <div
+                key={skeleton}
+                className="bg-canvas rounded-xl border border-border-light overflow-hidden animate-pulse"
+              >
+                <div className="h-56 bg-border-faint" />
+                <div className="p-6 space-y-4">
+                  <div className="h-5 w-48 bg-border-faint rounded" />
+                  <div className="h-4 w-32 bg-border-faint rounded" />
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="h-16 bg-border-faint rounded-lg" />
+                    <div className="h-16 bg-border-faint rounded-lg" />
+                  </div>
+                  <div className="h-9 bg-border-faint rounded-lg" />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : estates.length === 0 ? (
+          <div className="p-10 text-center rounded-xl border border-border-light bg-canvas-subtle text-sm text-charcoal-muted">
+            No public estates available right now. Please contact our sales desk for upcoming allocations.
+          </div>
+        ) : (
         <div className="grid md:grid-cols-2 gap-6">
           {estates.map((estate, i) => {
             const total = Math.max(estate.total_plots, 1);
@@ -202,6 +171,7 @@ export default function EstateShowcase() {
             );
           })}
         </div>
+        )}
       </div>
     </section>
   );

@@ -4,7 +4,7 @@ import { MapPin, Layers, BarChart3, Users } from 'lucide-react';
 import { useCms } from './CmsProvider';
 
 export default function MetricsStrip() {
-  const { estates } = useCms();
+  const { estates, loaded } = useCms();
 
   const totalSqm = estates.reduce((acc, e) => acc + (e.total_land_size_sqm || 0), 0);
   const totalPlots = estates.reduce((acc, e) => acc + (e.total_plots || 0), 0);
@@ -14,28 +14,28 @@ export default function MetricsStrip() {
     {
       icon: BarChart3,
       label: 'Total Land Bank Area',
-      value: totalSqm > 0 ? totalSqm.toLocaleString() : '160,000',
+      value: loaded ? totalSqm.toLocaleString() : '—',
       unit: 'SQM',
       color: 'text-purple-brand',
     },
     {
       icon: MapPin,
       label: 'Featured Estates',
-      value: estates.length > 0 ? String(estates.length) : '2',
+      value: loaded ? String(estates.length) : '—',
       unit: 'Estates',
       color: 'text-green-stat',
     },
     {
       icon: Layers,
       label: 'Available Inventory',
-      value: availablePlots > 0 ? String(availablePlots) : '48',
+      value: loaded ? String(availablePlots) : '—',
       unit: 'Plots',
       color: 'text-blue-stat',
     },
     {
       icon: Users,
       label: 'Total Master Plots',
-      value: totalPlots > 0 ? String(totalPlots) : '48',
+      value: loaded ? String(totalPlots) : '—',
       unit: 'Surveyed',
       color: 'text-amber-stat',
     },
