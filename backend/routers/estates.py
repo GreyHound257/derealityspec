@@ -43,11 +43,16 @@ router = APIRouter()
 
 def _serialize_estate(estate: Estate) -> EstateResponse:
     plots = estate.plots or []
+    computed_land_size = (
+        round(sum((p.size_sqm or 0.0) for p in plots), 2)
+        if plots
+        else (estate.total_land_size_sqm or 0.0)
+    )
     return EstateResponse(
         id=estate.id,
         name=estate.name,
-        total_land_size_sqm=estate.total_land_size_sqm,
-        size_unit=estate.size_unit,
+        total_land_size_sqm=computed_land_size,
+        size_unit="SQM" if plots else estate.size_unit,
         title_document=estate.title_document,
         location=estate.location,
         description=estate.description,
@@ -103,12 +108,17 @@ async def list_public_estates(db: AsyncSession = Depends(get_db)):
         plots = e.plots or []
         available = [p for p in plots if p.status == PlotStatus.AVAILABLE]
         min_price = min((p.total_price for p in plots), default=0)
+        computed_land_size = (
+            round(sum((p.size_sqm or 0.0) for p in plots), 2)
+            if plots
+            else (e.total_land_size_sqm or 0.0)
+        )
         items.append({
             "id": str(e.id),
             "name": e.name,
             "location": e.location,
-            "total_land_size_sqm": e.total_land_size_sqm,
-            "size_unit": e.size_unit,
+            "total_land_size_sqm": computed_land_size,
+            "size_unit": "SQM" if plots else e.size_unit,
             "title_document": e.title_document,
             "description": e.description,
             "made_for": e.made_for or [],
@@ -255,6 +265,18 @@ async def get_estate(
     return _serialize_estate(estate)
 
 
+async def _sync_estate_land_size(db: AsyncSession, estate_id: UUID) -> None:
+    """Keep estate.total_land_size_sqm equal to the sum of its plots' sizes."""
+    sizes_res = await db.execute(select(Plot.size_sqm).where(Plot.estate_id == estate_id))
+    sizes = [row[0] for row in sizes_res.all()]
+    est_res = await db.execute(select(Estate).where(Estate.id == estate_id))
+    estate = est_res.scalars().first()
+    if estate:
+        estate.total_land_size_sqm = round(sum(s or 0.0 for s in sizes), 2) if sizes else 0.0
+        if sizes:
+            estate.size_unit = "SQM"
+
+
 async def _reload_estate(db: AsyncSession, estate_id: UUID) -> Estate:
     res = await db.execute(
         select(Estate)
@@ -284,7 +306,13 @@ async def update_estate(
         raise HTTPException(status_code=404, detail="Estate not found")
 
     for field, value in update.model_dump(exclude_unset=True).items():
+        if field in ("total_land_size_sqm", "size_unit") and estate.plots:
+            continue
         setattr(estate, field, value)
+
+    if estate.plots:
+        estate.total_land_size_sqm = round(sum((p.size_sqm or 0.0) for p in estate.plots), 2)
+        estate.size_unit = "SQM"
 
     await log_audit(db, current_user, "ESTATE_UPDATED", "estate", estate.id, {"name": estate.name})
     await db.commit()
@@ -454,6 +482,8 @@ async def upload_estate_svg(
             )
 
     estate.svg_master_plan = svg_text
+    await db.flush()
+    await _sync_estate_land_size(db, estate_id)
     safe_name = f"{estate.name.replace(' ', '_')}-masterplan.svg"
     meta, drive_warning = try_upload_bytes_to_drive(
         raw,
@@ -651,6 +681,7 @@ async def create_plot(
         new_plot.svg_id = new_plot.plot_number
     db.add(new_plot)
     await db.flush()
+    await _sync_estate_land_size(db, estate_id)
     await log_audit(db, current_user, "PLOT_CREATED", "plot", new_plot.id, {"plot_number": new_plot.plot_number})
     await db.commit()
 
@@ -693,6 +724,7 @@ async def bulk_create_plots(
         await db.flush()
         created_ids.append(p.id)
 
+    await _sync_estate_land_size(db, estate_id)
     await log_audit(
         db,
         current_user,
@@ -745,6 +777,8 @@ async def update_plot(
     if plot.status in (PlotStatus.AVAILABLE, PlotStatus.REVOKED) and "client_id" not in data:
         plot.client_id = None
 
+    await db.flush()
+    await _sync_estate_land_size(db, estate_id)
     await log_audit(
         db,
         current_user,
@@ -817,4 +851,6 @@ async def delete_plot(
         raise HTTPException(status_code=404, detail="Plot not found")
     await log_audit(db, current_user, "PLOT_DELETED", "plot", plot.id, {"plot_number": plot.plot_number})
     await db.delete(plot)
+    await db.flush()
+    await _sync_estate_land_size(db, estate_id)
     await db.commit()

@@ -120,7 +120,7 @@ export default function EstatesManager() {
   // New Estate form
   const [newEst, setNewEst] = useState({
     name: "",
-    total_land_size_sqm: "20000",
+    total_land_size_sqm: "0",
     size_unit: "SQM",
     location: "",
     title_document: "Governor's Consent",
@@ -741,12 +741,12 @@ export default function EstatesManager() {
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-charcoal mb-1.5">
-                    Land Size
+                    Initial Land Size (auto-updates from plots)
                   </label>
                   <div className="flex gap-2">
                     <input
                       type="number"
-                      required
+                      placeholder="0 (auto-calculated from plots)"
                       value={newEst.total_land_size_sqm}
                       onChange={(e) =>
                         setNewEst({
@@ -994,19 +994,26 @@ export default function EstatesManager() {
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-charcoal mb-1">Land Size</label>
+                        <label className="block text-xs font-medium text-charcoal mb-1">
+                          Land Size {selectedEstate.total_plots > 0 ? "(Auto-summed from plots)" : ""}
+                        </label>
                         <div className="flex gap-2">
                           <input
                             type="number"
-                            required
-                            value={editEst.total_land_size_sqm}
+                            disabled={selectedEstate.total_plots > 0}
+                            value={
+                              selectedEstate.total_plots > 0
+                                ? String(selectedEstate.total_land_size_sqm)
+                                : editEst.total_land_size_sqm
+                            }
                             onChange={(e) => setEditEst({ ...editEst, total_land_size_sqm: e.target.value })}
-                            className="flex-1 px-3 py-2 text-sm border border-border-light rounded-lg"
+                            className="flex-1 px-3 py-2 text-sm border border-border-light rounded-lg disabled:bg-canvas-subtle disabled:text-charcoal-muted"
                           />
                           <select
-                            value={editEst.size_unit}
+                            disabled={selectedEstate.total_plots > 0}
+                            value={selectedEstate.total_plots > 0 ? "SQM" : editEst.size_unit}
                             onChange={(e) => setEditEst({ ...editEst, size_unit: e.target.value })}
-                            className="px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+                            className="px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas disabled:bg-canvas-subtle disabled:text-charcoal-muted"
                           >
                             <option value="SQM">SQM</option>
                             <option value="Acres">Acres</option>
@@ -1180,6 +1187,11 @@ export default function EstatesManager() {
                           {selectedEstate.total_land_size_sqm.toLocaleString()}{" "}
                           {selectedEstate.size_unit}
                         </p>
+                        {selectedEstate.total_plots > 0 && (
+                          <p className="text-[11px] text-charcoal-faint mt-0.5">
+                            Auto-summed from {selectedEstate.total_plots} plot(s)
+                          </p>
+                        )}
                       </div>
                       <div className="p-4 rounded-xl bg-green-stat/5 border border-green-stat/15">
                         <p className="text-xs text-charcoal-muted">

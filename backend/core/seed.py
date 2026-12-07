@@ -43,6 +43,74 @@ ALL_PERMISSION_KEYS = [
     "can_export_reports",
 ]
 
+PERMISSION_GROUPS = [
+    {
+        "id": "full_control",
+        "label": "Full System Control",
+        "description": "Grants complete control over all REMS modules, pricing, payments, staff, and CMS.",
+        "keys": ["admin_manager"],
+    },
+    {
+        "id": "finance_accounting",
+        "label": "Finance & Accounting",
+        "description": "Set plot prices, approve/reject payments, record expenses, settle commissions, and export financial reports.",
+        "keys": [
+            "change_plot_price",
+            "approve_payments",
+            "payment_authorization",
+            "can_manage_expenses",
+            "can_settle_commissions",
+            "edit_sales_date",
+            "delete_sale",
+            "can_export_reports",
+        ],
+    },
+    {
+        "id": "estates_inventory",
+        "label": "Estates & Inventory",
+        "description": "Manage estates, SVG master plans, prototypes, plot revocations, and record deletion.",
+        "keys": [
+            "can_manage_estates",
+            "estate_features",
+            "can_revoke_plot",
+            "delete",
+        ],
+    },
+    {
+        "id": "sales_marketing",
+        "label": "Sales & Marketing",
+        "description": "Access marketer referral workspace, agent network leaderboard, and business strategy.",
+        "keys": [
+            "marketer",
+            "head_of_marketing",
+            "business_strategist",
+        ],
+    },
+    {
+        "id": "staff_operations",
+        "label": "Staff, HR & Operations",
+        "description": "Manage staff accounts, roles, attendance, task assignments, executive oversight, and audit logs.",
+        "keys": [
+            "human_resources",
+            "assign_task",
+            "head_of_department",
+            "director",
+            "can_view_audit",
+        ],
+    },
+    {
+        "id": "crm_cms",
+        "label": "CRM, Letters & Website (CMS)",
+        "description": "Dispatch Nodemailer campaigns, generate legal letters, and manage website CMS setup.",
+        "keys": [
+            "messengers",
+            "can_manage_letters",
+            "content_creator",
+            "can_manage_cms",
+        ],
+    },
+]
+
 
 async def run_seed(db: AsyncSession):
     """Idempotently seed baseline roles, CMS, CRM, letters, and starter estates if empty."""
@@ -59,10 +127,12 @@ async def run_seed(db: AsyncSession):
             name="Accountant",
             permissions={
                 **{k: False for k in ALL_PERMISSION_KEYS},
+                "change_plot_price": True,
                 "payment_authorization": True,
                 "approve_payments": True,
                 "can_manage_expenses": True,
                 "can_settle_commissions": True,
+                "edit_sales_date": True,
                 "can_export_reports": True,
             },
         )

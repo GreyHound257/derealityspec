@@ -41,7 +41,7 @@ class PrototypeResponse(PrototypeCreate):
 
 class EstateCreate(BaseModel):
     name: str
-    total_land_size_sqm: float
+    total_land_size_sqm: float = 0.0
     size_unit: str = "SQM"
     title_document: Optional[str] = None
     location: Optional[str] = None

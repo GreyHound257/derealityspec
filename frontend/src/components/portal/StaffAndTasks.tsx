@@ -34,6 +34,13 @@ interface RoleItem {
   permissions: Record<string, boolean>;
 }
 
+interface PermissionGroup {
+  id: string;
+  label: string;
+  description: string;
+  keys: string[];
+}
+
 interface AttendanceItem {
   id: string;
   user_id: string;
@@ -73,7 +80,9 @@ export default function StaffAndTasks({
   const [staff, setStaff] = useState<StaffMember[]>([]);
   const [roles, setRoles] = useState<RoleItem[]>([]);
   const [permKeys, setPermKeys] = useState<string[]>([]);
+  const [permGroups, setPermGroups] = useState<PermissionGroup[]>([]);
   const [selectedRoleId, setSelectedRoleId] = useState("");
+  const [newRoleName, setNewRoleName] = useState("");
   const [attendance, setAttendance] = useState<AttendanceItem[]>([]);
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [memos, setMemos] = useState<MemoItem[]>([]);
@@ -173,6 +182,7 @@ export default function StaffAndTasks({
       setStaff(st || []);
       setRoles(rl || []);
       setPermKeys(pk?.keys || []);
+      setPermGroups(pk?.groups || []);
       if (rl?.[0]?.id && !selectedRoleId) setSelectedRoleId(rl[0].id);
       setAttendance(att || []);
       setTasks(tsk || []);
@@ -189,21 +199,90 @@ export default function StaffAndTasks({
 
   const selectedRole = roles.find((r) => r.id === selectedRoleId) || null;
 
-  const handleTogglePermission = async (key: string) => {
+  const saveRolePermissions = async (
+    updatedPerms: Record<string, boolean>,
+    label: string
+  ) => {
     if (!selectedRole) return;
-    const updatedPerms = {
-      ...selectedRole.permissions,
-      [key]: !selectedRole.permissions?.[key],
-    };
     try {
       const saved: RoleItem = await apiFetch(`/roles/${selectedRole.id}`, {
         method: "PATCH",
         body: JSON.stringify({ permissions: updatedPerms }),
       });
       setRoles((prev) => prev.map((r) => (r.id === saved.id ? saved : r)));
-      notify("ok", `Updated permission "${key}" for ${saved.name}`);
+      notify("ok", `${label} for ${saved.name}`);
     } catch (e: unknown) {
       notify("err", e instanceof Error ? e.message : "Update failed");
+    }
+  };
+
+  const handleTogglePermission = async (key: string) => {
+    if (!selectedRole) return;
+    const nextVal = !selectedRole.permissions?.[key];
+    let updatedPerms: Record<string, boolean> = {
+      ...selectedRole.permissions,
+      [key]: nextVal,
+    };
+    if (key === "admin_manager" && nextVal) {
+      updatedPerms = Object.fromEntries(permKeys.map((k) => [k, true]));
+    } else if (key !== "admin_manager") {
+      const otherKeys = permKeys.filter((k) => k !== "admin_manager");
+      updatedPerms.admin_manager = otherKeys.every((k) => Boolean(updatedPerms[k]));
+    }
+    await saveRolePermissions(
+      updatedPerms,
+      key === "admin_manager" && nextVal
+        ? "Enabled Admin Manager (all permissions)"
+        : `Updated "${key.replace(/_/g, " ")}"`
+    );
+  };
+
+  const handleToggleGroup = async (group: PermissionGroup, enable: boolean) => {
+    if (!selectedRole) return;
+    const updatedPerms: Record<string, boolean> = { ...selectedRole.permissions };
+    group.keys.forEach((k) => {
+      updatedPerms[k] = enable;
+    });
+    if (group.keys.includes("admin_manager") && enable) {
+      permKeys.forEach((k) => {
+        updatedPerms[k] = true;
+      });
+    } else {
+      const otherKeys = permKeys.filter((k) => k !== "admin_manager");
+      updatedPerms.admin_manager = otherKeys.every((k) => Boolean(updatedPerms[k]));
+    }
+    await saveRolePermissions(
+      updatedPerms,
+      `${enable ? "Enabled" : "Disabled"} ${group.label}`
+    );
+  };
+
+  const handleSetAllPermissions = async (enable: boolean) => {
+    if (!selectedRole) return;
+    const updatedPerms = Object.fromEntries(permKeys.map((k) => [k, enable]));
+    await saveRolePermissions(
+      updatedPerms,
+      enable ? "Granted all permissions" : "Cleared all permissions"
+    );
+  };
+
+  const handleCreateRole = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newRoleName.trim()) return;
+    try {
+      const created: RoleItem = await apiFetch("/roles/", {
+        method: "POST",
+        body: JSON.stringify({
+          name: newRoleName.trim(),
+          permissions: Object.fromEntries(permKeys.map((k) => [k, false])),
+        }),
+      });
+      setNewRoleName("");
+      setRoles((prev) => [...prev, created]);
+      setSelectedRoleId(created.id);
+      notify("ok", `Role "${created.name}" created`);
+    } catch (e: unknown) {
+      notify("err", e instanceof Error ? e.message : "Failed to create role");
     }
   };
 
@@ -574,50 +653,186 @@ export default function StaffAndTasks({
       {/* RBAC Role Matrix (matching video scene07081) */}
       {tab === "roles" && (
         <div className="grid lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-3 bg-canvas rounded-xl border border-border-light overflow-hidden self-start">
-            <div className="px-4 py-3 border-b border-border-faint text-xs font-semibold uppercase text-charcoal-faint">
-              Roles
+          <div className="lg:col-span-3 space-y-4 self-start">
+            <div className="bg-canvas rounded-xl border border-border-light overflow-hidden">
+              <div className="px-4 py-3 border-b border-border-faint text-xs font-semibold uppercase text-charcoal-faint">
+                Roles ({roles.length})
+              </div>
+              <div className="divide-y divide-border-faint">
+                {roles.map((r) => (
+                  <button
+                    key={r.id}
+                    onClick={() => setSelectedRoleId(r.id)}
+                    className={`w-full text-left px-4 py-3 text-sm ${
+                      selectedRoleId === r.id
+                        ? "bg-purple-soft text-purple-brand font-medium"
+                        : "hover:bg-canvas-subtle"
+                    }`}
+                  >
+                    {r.name}
+                  </button>
+                ))}
+              </div>
             </div>
-            <div className="divide-y divide-border-faint">
-              {roles.map((r) => (
-                <button
-                  key={r.id}
-                  onClick={() => setSelectedRoleId(r.id)}
-                  className={`w-full text-left px-4 py-3 text-sm ${
-                    selectedRoleId === r.id
-                      ? "bg-purple-soft text-purple-brand font-medium"
-                      : "hover:bg-canvas-subtle"
-                  }`}
-                >
-                  {r.name}
-                </button>
-              ))}
-            </div>
+
+            <form
+              onSubmit={handleCreateRole}
+              className="bg-canvas rounded-xl border border-border-light p-3.5 space-y-2.5"
+            >
+              <p className="text-xs font-semibold text-charcoal">Create New Role</p>
+              <input
+                required
+                placeholder="e.g. Estate Officer"
+                value={newRoleName}
+                onChange={(e) => setNewRoleName(e.target.value)}
+                className="w-full px-3 py-1.5 text-xs border border-border-light rounded-lg"
+              />
+              <button
+                type="submit"
+                className="w-full py-1.5 text-xs font-medium bg-purple-brand text-white rounded-lg"
+              >
+                + Add Role
+              </button>
+            </form>
           </div>
 
-          <div className="lg:col-span-9 bg-canvas rounded-xl border border-border-light p-6">
+          <div className="lg:col-span-9 bg-canvas rounded-xl border border-border-light p-6 space-y-5">
             {selectedRole ? (
               <>
-                <h3 className="text-base font-semibold text-charcoal mb-4">
-                  Permissions for {selectedRole.name}
-                </h3>
-                <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-3">
-                  {permKeys.map((key) => {
-                    const checked = Boolean(selectedRole.permissions?.[key]);
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-faint pb-4">
+                  <div>
+                    <h3 className="text-base font-semibold text-charcoal">
+                      Permissions for {selectedRole.name}
+                    </h3>
+                    <p className="text-xs text-charcoal-muted mt-0.5">
+                      Toggle individual permissions, entire role groups, or Admin Manager to control everything.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleSetAllPermissions(true)}
+                      className="px-3 py-1.5 text-xs font-medium bg-purple-soft text-purple-brand rounded-lg hover:bg-purple-brand hover:text-white transition-colors"
+                    >
+                      Select All
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSetAllPermissions(false)}
+                      className="px-3 py-1.5 text-xs font-medium border border-border-light text-charcoal-muted rounded-lg hover:text-charcoal"
+                    >
+                      Clear All
+                    </button>
+                  </div>
+                </div>
+
+                {/* Admin Manager (Controls All) Highlight */}
+                <label
+                  className={`flex items-start justify-between gap-3 p-4 rounded-xl border cursor-pointer transition-colors ${
+                    selectedRole.permissions?.admin_manager
+                      ? "bg-purple-soft/50 border-purple-brand/40"
+                      : "bg-canvas-subtle border-border-light hover:border-purple-brand/30"
+                  }`}
+                >
+                  <div className="flex items-start gap-3">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(selectedRole.permissions?.admin_manager)}
+                      onChange={() => handleTogglePermission("admin_manager")}
+                      className="mt-0.5"
+                    />
+                    <div>
+                      <p className="text-sm font-semibold text-charcoal">
+                        Admin Manager (Full Control — Controls All)
+                      </p>
+                      <p className="text-xs text-charcoal-muted mt-0.5">
+                        Automatically selects and grants every permission across Finance, Estates, Staff, CRM, and CMS.
+                      </p>
+                    </div>
+                  </div>
+                  <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-purple-brand text-white shrink-0">
+                    All {permKeys.length}
+                  </span>
+                </label>
+
+                {/* Grouped Permissions */}
+                <div className="space-y-4">
+                  {(permGroups.length > 0
+                    ? permGroups.filter((g) => g.id !== "full_control")
+                    : [
+                        {
+                          id: "all",
+                          label: "All Permissions",
+                          description: "",
+                          keys: permKeys.filter((k) => k !== "admin_manager"),
+                        },
+                      ]
+                  ).map((group) => {
+                    const enabledCount = group.keys.filter((k) =>
+                      Boolean(selectedRole.permissions?.[k])
+                    ).length;
+                    const allGroupOn =
+                      group.keys.length > 0 && enabledCount === group.keys.length;
+
                     return (
-                      <label
-                        key={key}
-                        className="flex items-center gap-2.5 p-2.5 rounded-lg border border-border-faint hover:bg-canvas-subtle cursor-pointer text-xs"
+                      <div
+                        key={group.id}
+                        className="rounded-xl border border-border-faint bg-canvas-subtle/40 overflow-hidden"
                       >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => handleTogglePermission(key)}
-                        />
-                        <span className="capitalize text-charcoal">
-                          {key.replace(/_/g, " ")}
-                        </span>
-                      </label>
+                        <div className="px-4 py-3 bg-canvas-subtle border-b border-border-faint flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <h4 className="text-xs font-semibold uppercase tracking-wider text-charcoal">
+                                {group.label}
+                              </h4>
+                              <span className="text-[11px] px-2 py-0.5 rounded-full bg-canvas border border-border-light text-charcoal-muted">
+                                {enabledCount} / {group.keys.length}
+                              </span>
+                            </div>
+                            {group.description && (
+                              <p className="text-[11px] text-charcoal-faint mt-0.5">
+                                {group.description}
+                              </p>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleGroup(group, !allGroupOn)}
+                            className={`px-3 py-1 text-[11px] font-medium rounded-md border transition-colors ${
+                              allGroupOn
+                                ? "border-red-stat/30 text-red-stat bg-canvas hover:bg-red-stat/10"
+                                : "border-purple-brand/30 text-purple-brand bg-canvas hover:bg-purple-soft"
+                            }`}
+                          >
+                            {allGroupOn ? "Disable Group" : "Enable Group"}
+                          </button>
+                        </div>
+
+                        <div className="p-3 grid sm:grid-cols-2 md:grid-cols-3 gap-2.5">
+                          {group.keys.map((key) => {
+                            const checked = Boolean(selectedRole.permissions?.[key]);
+                            return (
+                              <label
+                                key={key}
+                                className={`flex items-center gap-2.5 p-2.5 rounded-lg border cursor-pointer text-xs transition-colors ${
+                                  checked
+                                    ? "bg-canvas border-purple-brand/30 text-charcoal font-medium"
+                                    : "bg-canvas/60 border-border-faint text-charcoal-muted hover:bg-canvas"
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => handleTogglePermission(key)}
+                                />
+                                <span className="capitalize">
+                                  {key.replace(/_/g, " ")}
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
                     );
                   })}
                 </div>

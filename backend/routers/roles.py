@@ -4,19 +4,39 @@ from sqlalchemy.future import select
 from core.database import get_db
 from core.security import get_current_user
 from core.audit import log_audit
-from core.seed import ALL_PERMISSION_KEYS
+from core.seed import ALL_PERMISSION_KEYS, PERMISSION_GROUPS
 from models.all import Role, User
 from schemas.users import RoleCreate, RoleUpdate, RoleResponse
-from typing import List
+from typing import Dict, List
 from uuid import UUID
 
 router = APIRouter()
 
 
+def _normalize_permissions(incoming: Dict[str, bool], prev: Dict[str, bool] | None = None) -> Dict[str, bool]:
+    """Ensure admin_manager means all permissions enabled, and partial removals clear admin_manager."""
+    clean = {k: bool(incoming.get(k, False)) for k in ALL_PERMISSION_KEYS}
+    was_admin_mgr = bool((prev or {}).get("admin_manager", False))
+    now_admin_mgr = clean.get("admin_manager", False)
+
+    if now_admin_mgr and not was_admin_mgr:
+        return {k: True for k in ALL_PERMISSION_KEYS}
+
+    other_keys = [k for k in ALL_PERMISSION_KEYS if k != "admin_manager"]
+    if all(clean[k] for k in other_keys):
+        clean["admin_manager"] = True
+    elif was_admin_mgr and not now_admin_mgr:
+        clean["admin_manager"] = False
+    elif not all(clean[k] for k in other_keys):
+        clean["admin_manager"] = False
+
+    return clean
+
+
 @router.get("/permission-keys")
 async def list_permission_keys(current_user: User = Depends(get_current_user)):
-    """Return the full canonical list of RBAC permission toggles."""
-    return {"keys": ALL_PERMISSION_KEYS}
+    """Return the full canonical list and grouped categories of RBAC permission toggles."""
+    return {"keys": ALL_PERMISSION_KEYS, "groups": PERMISSION_GROUPS}
 
 
 @router.get("/", response_model=List[RoleResponse])
@@ -38,7 +58,8 @@ async def create_role(
     if existing.scalars().first():
         raise HTTPException(status_code=400, detail="Role name already exists")
 
-    new_role = Role(name=role.name, permissions=role.permissions)
+    normalized = _normalize_permissions(role.permissions)
+    new_role = Role(name=role.name, permissions=normalized)
     db.add(new_role)
     await db.flush()
     await log_audit(db, current_user, "ROLE_CREATED", "role", new_role.id, {"name": role.name})
@@ -62,7 +83,7 @@ async def update_role(
     if update.name is not None:
         role.name = update.name
     if update.permissions is not None:
-        role.permissions = update.permissions
+        role.permissions = _normalize_permissions(update.permissions, role.permissions)
 
     await log_audit(db, current_user, "ROLE_UPDATED", "role", role.id, {"name": role.name})
     await db.commit()
