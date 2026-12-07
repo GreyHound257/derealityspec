@@ -8,7 +8,7 @@ from sqlalchemy.future import select
 from core.database import get_db
 from models import User
 
-SECRET_KEY = os.getenv("SECRET_KEY", "your-super-secret-key-change-in-production")
+from core.config import SECRET_KEY  # noqa: F401 – re-exported for other modules
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7 # 1 week
 

@@ -1,10 +1,11 @@
 import enum
-from sqlalchemy import Column, String, Float, ForeignKey, DateTime, Enum
+import uuid
+from sqlalchemy import Column, String, Float, ForeignKey, DateTime, Enum, Boolean, Integer, Text
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
-import uuid
 from core.database import Base
+
 
 class Role(Base):
     __tablename__ = "roles"
@@ -14,6 +15,7 @@ class Role(Base):
     permissions = Column(JSONB, default=dict, nullable=False)
 
     users = relationship("User", back_populates="role")
+
 
 class User(Base):
     __tablename__ = "users"
@@ -25,21 +27,31 @@ class User(Base):
     role_id = Column(UUID(as_uuid=True), ForeignKey("roles.id"), nullable=True)
     referral_code = Column(String, unique=True, index=True, nullable=True)
     referred_by_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    phone = Column(String, nullable=True)
+    address = Column(String, nullable=True)
+    department = Column(String, nullable=True)
+    identities = Column(JSONB, default=list, nullable=True)
+    dob = Column(String, nullable=True)
+    is_active = Column(Boolean, default=True, nullable=False, server_default="true")
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     role = relationship("Role", back_populates="users")
-    # For self-referential referral tree
     referred_by = relationship("User", remote_side=[id], backref="referrals")
+
 
 class PlotStatus(str, enum.Enum):
     AVAILABLE = "available"
     RESERVED = "reserved"
     PENDING = "pending"
     SOLD = "sold"
+    REVOKED = "revoked"
+
 
 class PaymentStatus(str, enum.Enum):
     PENDING = "pending"
     APPROVED = "approved"
+    REJECTED = "rejected"
+
 
 class Estate(Base):
     __tablename__ = "estates"
@@ -47,32 +59,128 @@ class Estate(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
     name = Column(String, index=True, nullable=False)
     total_land_size_sqm = Column(Float, nullable=False)
-    title_document = Column(String)
+    size_unit = Column(String, default="SQM", nullable=False, server_default="SQM")
+    title_document = Column(String, nullable=True)
+    location = Column(String, nullable=True)
+    description = Column(Text, nullable=True)
+    detailed_address = Column(String, nullable=True)
+    made_for = Column(JSONB, default=list, nullable=True)
+    features = Column(JSONB, default=list, nullable=True)
+    image_url = Column(String, nullable=True)
+    svg_master_plan = Column(Text, nullable=True)
+    is_public = Column(Boolean, default=True, nullable=False, server_default="true")
+    status = Column(String, default="active", nullable=False, server_default="active")
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
-    plots = relationship("Plot", back_populates="estate")
+    plots = relationship("Plot", back_populates="estate", cascade="all, delete-orphan")
+    prototypes = relationship("EstatePrototype", back_populates="estate", cascade="all, delete-orphan")
+
+
+class EstatePrototype(Base):
+    __tablename__ = "estate_prototypes"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    estate_id = Column(UUID(as_uuid=True), ForeignKey("estates.id", ondelete="CASCADE"), nullable=False)
+    name = Column(String, nullable=False)
+    nickname = Column(String, nullable=True)
+    bedspace = Column(Integer, nullable=True)
+    bathroom = Column(Integer, nullable=True)
+    parking_space = Column(Integer, nullable=True)
+    kitchen = Column(Integer, nullable=True)
+    plot_size_sqm = Column(Float, default=500.0, nullable=False)
+    rate_per_sqm = Column(Float, default=0.0, nullable=False)
+    base_price = Column(Float, default=0.0, nullable=False)
+    development_levy = Column(Float, default=0.0, nullable=False)
+    infrastructure_levy = Column(Float, default=0.0, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    estate = relationship("Estate", back_populates="prototypes")
+    plots = relationship("Plot", back_populates="prototype")
+
+
+class ClientStatus(str, enum.Enum):
+    REGISTERED = "registered"
+    PENDING_PAYMENT = "pending_payment"
+    VERIFIED = "verified"
+
+
+class Client(Base):
+    __tablename__ = "clients"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    full_name = Column(String, nullable=False)
+    email = Column(String, unique=True, index=True, nullable=False)
+    phone = Column(String, nullable=True)
+    address = Column(String, nullable=True)
+    permanent_address = Column(String, nullable=True)
+    office_address = Column(String, nullable=True)
+    marital_status = Column(String, nullable=True)
+    occupation = Column(String, nullable=True)
+    next_of_kin_name = Column(String, nullable=True)
+    next_of_kin_phone = Column(String, nullable=True)
+    next_of_kin_address = Column(String, nullable=True)
+    dob = Column(String, nullable=True)
+    referred_by_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    estate_id = Column(UUID(as_uuid=True), ForeignKey("estates.id"), nullable=True)
+    status = Column(Enum(ClientStatus), default=ClientStatus.REGISTERED, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    referred_by = relationship("User", foreign_keys=[referred_by_id])
+    estate = relationship("Estate")
+
 
 class Plot(Base):
     __tablename__ = "plots"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
     plot_number = Column(String, index=True, nullable=False)
-    estate_id = Column(UUID(as_uuid=True), ForeignKey("estates.id"), nullable=False)
-    svg_id = Column(String, index=True, nullable=True) # ID mapping to SVG paths
+    estate_id = Column(UUID(as_uuid=True), ForeignKey("estates.id", ondelete="CASCADE"), nullable=False)
+    prototype_id = Column(UUID(as_uuid=True), ForeignKey("estate_prototypes.id"), nullable=True)
+    street_name = Column(String, nullable=True)
+    svg_id = Column(String, index=True, nullable=True)
+    size_sqm = Column(Float, default=500.0, nullable=False, server_default="500")
     rate_per_sqm = Column(Float, nullable=False)
     total_price = Column(Float, nullable=False)
+    discount = Column(Float, default=0.0, nullable=False, server_default="0")
+    interest = Column(Float, default=0.0, nullable=False, server_default="0")
+    markup = Column(Float, default=0.0, nullable=False, server_default="0")
+    client_id = Column(UUID(as_uuid=True), ForeignKey("clients.id"), nullable=True)
     status = Column(Enum(PlotStatus), default=PlotStatus.AVAILABLE, nullable=False)
 
     estate = relationship("Estate", back_populates="plots")
+    prototype = relationship("EstatePrototype", back_populates="plots")
     payments = relationship("Payment", back_populates="plot")
+    installments = relationship("PlotInstallment", back_populates="plot", cascade="all, delete-orphan")
+    client = relationship("Client", foreign_keys=[client_id])
+
+
+class PlotInstallment(Base):
+    __tablename__ = "plot_installments"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    plot_id = Column(UUID(as_uuid=True), ForeignKey("plots.id", ondelete="CASCADE"), nullable=False)
+    client_id = Column(UUID(as_uuid=True), ForeignKey("clients.id", ondelete="CASCADE"), nullable=False)
+    due_date = Column(String, nullable=False)
+    percentage = Column(Float, nullable=False)
+    amount_due = Column(Float, nullable=False)
+    is_paid = Column(Boolean, default=False, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    plot = relationship("Plot", back_populates="installments")
+    client = relationship("Client")
+
 
 class Payment(Base):
     __tablename__ = "payments"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
     plot_id = Column(UUID(as_uuid=True), ForeignKey("plots.id"), nullable=False)
-    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False) # Client making payment
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    client_id = Column(UUID(as_uuid=True), ForeignKey("clients.id"), nullable=True)
     amount = Column(Float, nullable=False)
+    payment_method = Column(String, default="Bank Transfer", nullable=False, server_default="Bank Transfer")
+    bank_description = Column(String, nullable=True)
+    payment_date = Column(String, nullable=True)
     status = Column(Enum(PaymentStatus), default=PaymentStatus.PENDING, nullable=False)
     korapay_reference = Column(String, unique=True, index=True, nullable=True)
     proof_of_receipt_url = Column(String, nullable=True)
@@ -80,8 +188,46 @@ class Payment(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     plot = relationship("Plot", back_populates="payments")
-    client = relationship("User", foreign_keys=[user_id])
+    user = relationship("User", foreign_keys=[user_id])
+    payment_client = relationship("Client", foreign_keys=[client_id])
     verified_by = relationship("User", foreign_keys=[verified_by_admin_id])
+
+
+class ServicePayment(Base):
+    __tablename__ = "service_payments"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    client_id = Column(UUID(as_uuid=True), ForeignKey("clients.id", ondelete="CASCADE"), nullable=False)
+    estate_id = Column(UUID(as_uuid=True), ForeignKey("estates.id"), nullable=True)
+    plot_id = Column(UUID(as_uuid=True), ForeignKey("plots.id"), nullable=True)
+    service_type = Column(String, nullable=False)
+    amount = Column(Float, nullable=False)
+    payment_method = Column(String, default="Bank Transfer", nullable=False)
+    notes = Column(String, nullable=True)
+    status = Column(String, default="paid", nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    client = relationship("Client")
+    estate = relationship("Estate")
+    plot = relationship("Plot")
+
+
+class OfficeExpense(Base):
+    __tablename__ = "office_expenses"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    expense_type = Column(String, nullable=False)
+    item = Column(String, nullable=False)
+    given_to_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    amount = Column(Float, nullable=False)
+    expense_date = Column(String, nullable=False)
+    description = Column(Text, nullable=True)
+    approved_by_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    given_to = relationship("User", foreign_keys=[given_to_id])
+    approved_by = relationship("User", foreign_keys=[approved_by_id])
+
 
 class AgentPay(Base):
     __tablename__ = "agent_pay"
@@ -91,8 +237,154 @@ class AgentPay(Base):
     payment_id = Column(UUID(as_uuid=True), ForeignKey("payments.id"), nullable=False)
     commission_percentage = Column(Float, nullable=False)
     payout_amount = Column(Float, nullable=False)
-    status = Column(String, default="unpaid", nullable=False) # unpaid/settled
+    status = Column(String, default="unpaid", nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     agent = relationship("User", foreign_keys=[agent_id])
     payment = relationship("Payment")
+
+
+class LetterType(str, enum.Enum):
+    ALLOCATION = "allocation"
+    APPOINTMENT = "appointment"
+    PROVISIONAL_ALLOCATION = "provisional_allocation"
+    OFFER = "offer"
+    EMPLOYMENT = "employment"
+    HOUSE_ALLOCATION = "house_allocation"
+    HOUSE_PROVISIONAL = "house_provisional"
+
+
+class LetterTemplate(Base):
+    __tablename__ = "letter_templates"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    name = Column(String, nullable=False)
+    letter_type = Column(Enum(LetterType), nullable=False)
+    audience = Column(String, default="Clients", nullable=False)
+    made_for = Column(JSONB, default=list, nullable=True)
+    body_html = Column(Text, nullable=False)
+    terms_html = Column(Text, nullable=True)
+    created_by_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), onupdate=func.now())
+
+    created_by = relationship("User", foreign_keys=[created_by_id])
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_logs"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    actor_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    actor_name = Column(String, nullable=False)
+    action = Column(String, nullable=False)
+    entity_type = Column(String, nullable=False)
+    entity_id = Column(String, nullable=True)
+    details = Column(JSONB, default=dict)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    actor = relationship("User", foreign_keys=[actor_id])
+
+
+class StaffAttendance(Base):
+    __tablename__ = "staff_attendance"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False)
+    clock_in = Column(DateTime(timezone=True), nullable=False)
+    clock_out = Column(DateTime(timezone=True), nullable=True)
+    date = Column(String, nullable=False)
+    notes = Column(String, nullable=True)
+
+    user = relationship("User", foreign_keys=[user_id])
+
+
+class Task(Base):
+    __tablename__ = "tasks"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    title = Column(String, nullable=False)
+    instructions = Column(Text, nullable=True)
+    goals = Column(Text, nullable=True)
+    assigned_to_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    assigned_by_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    priority = Column(String, default="normal", nullable=False)
+    start_date = Column(DateTime(timezone=True), nullable=True)
+    due_date = Column(DateTime(timezone=True), nullable=True)
+    status = Column(String, default="pending", nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    assigned_to = relationship("User", foreign_keys=[assigned_to_id])
+    assigned_by = relationship("User", foreign_keys=[assigned_by_id])
+
+
+class Memo(Base):
+    __tablename__ = "memos"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    sender_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False)
+    recipient_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    subject = Column(String, nullable=False)
+    body = Column(Text, nullable=False)
+    is_read = Column(Boolean, default=False, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    sender = relationship("User", foreign_keys=[sender_id])
+    recipient = relationship("User", foreign_keys=[recipient_id])
+
+
+class EmailLog(Base):
+    __tablename__ = "email_logs"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    recipient_email = Column(String, nullable=False)
+    recipient_name = Column(String, nullable=True)
+    subject = Column(String, nullable=False)
+    body_html = Column(Text, nullable=False)
+    category = Column(String, default="manual", nullable=False)
+    status = Column(String, default="queued", nullable=False)
+    provider_response = Column(String, nullable=True)
+    sent_by_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    sent_by = relationship("User", foreign_keys=[sent_by_id])
+
+
+class CrmSetting(Base):
+    __tablename__ = "crm_settings"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    key = Column(String, unique=True, index=True, nullable=False)
+    value = Column(JSONB, default=dict, nullable=False)
+    updated_at = Column(DateTime(timezone=True), onupdate=func.now())
+
+
+class CmsSetting(Base):
+    __tablename__ = "cms_settings"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    company_name = Column(String, default="De Reality Spec Ltd.", nullable=False)
+    tagline = Column(String, default="Real Estate | Investment | Property Development", nullable=False)
+    contact_email = Column(String, default="invest@derealityspec.com", nullable=False)
+    contact_phone = Column(String, default="+234 801 234 5678", nullable=False)
+    office_address = Column(String, default="14 Admiralty Way, Lekki Phase 1, Lagos, Nigeria", nullable=False)
+    hero_title = Column(String, default="Secure Your Land Today", nullable=False)
+    hero_subtitle = Column(Text, default="De Reality Spec offers premium land banking opportunities across strategically located estates. Invest in verified, survey-backed plots with transparent allocation.", nullable=False)
+    about_html = Column(Text, default="De Reality Spec Ltd. bridges high-ticket land banking, transparent property development, and verified title allocation across Nigeria's fastest growing corridors.", nullable=False)
+    services_json = Column(JSONB, default=list, nullable=False)
+    testimonials_json = Column(JSONB, default=list, nullable=False)
+    notification_prefs = Column(JSONB, default=dict, nullable=False)
+    updated_at = Column(DateTime(timezone=True), onupdate=func.now())
+
+
+class CmsPage(Base):
+    __tablename__ = "cms_pages"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    title = Column(String, nullable=False)
+    slug = Column(String, unique=True, index=True, nullable=False)
+    content_html = Column(Text, default="", nullable=False)
+    is_published = Column(Boolean, default=True, nullable=False)
+    submissions = Column(JSONB, default=list, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), onupdate=func.now())

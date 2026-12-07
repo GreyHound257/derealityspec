@@ -16,21 +16,26 @@ const config: Config = {
         charcoal: "#2c2c2c",
         "charcoal-muted": "#6B7280",
         "charcoal-faint": "#9CA3AF",
-        // Deep Blue & Red Corporate Theme overrides
-        "purple-brand": "#003366", // Deep Blue
+        // Deep Blue & Red Corporate Theme
+        "purple-brand": "#003366",
         "purple-deep": "#002244",
         "purple-soft": "#E6F0FA",
         "green-stat": "#16A34A",
         "amber-stat": "#D97706",
-        "red-stat": "#CC0000", // Corporate Red
+        "red-stat": "#CC0000",
         "blue-stat": "#2563EB",
       },
       fontFamily: {
         display: ["var(--font-dm-serif)"],
         body: ["var(--font-outfit)"],
       },
+      borderRadius: {
+        xl: "0.75rem",
+        "2xl": "1rem",
+      },
     },
   },
   plugins: [],
 };
 export default config;
+

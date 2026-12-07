@@ -7,6 +7,13 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from alembic import context
 
+import os
+import sys
+
+from dotenv import load_dotenv
+load_dotenv()
+
+
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
 config = context.config
@@ -22,6 +29,9 @@ if config.config_file_name is not None:
 # target_metadata = mymodel.Base.metadata
 import os
 import sys
+
+from dotenv import load_dotenv
+load_dotenv()
 
 # Ensure the app directory is in the path
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))

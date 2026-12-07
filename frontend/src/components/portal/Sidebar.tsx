@@ -1,25 +1,80 @@
 "use client";
-import Link from 'next/link';
-import { motion, AnimatePresence } from 'framer-motion';
+
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { useState } from "react";
+import { motion, AnimatePresence } from "framer-motion";
 import {
   LayoutDashboard,
+  Building2,
   Map,
-  Grid3X3,
-  DollarSign,
+  Users,
+  UserCheck,
   GitBranch,
-  Settings,
+  CreditCard,
+  Wallet,
+  FileText,
+  ClipboardList,
+  Shield,
+  Globe,
+  ChevronDown,
   X,
   Home,
-} from 'lucide-react';
-import type { PortalView } from '@/app/(portal)/context';
+  LogOut,
+} from "lucide-react";
+import type { PortalView } from "@/app/(portal)/context";
+import { apiFetch } from "@/lib/api";
 
-const navItems: { id: PortalView; label: string; icon: React.ElementType }[] = [
-  { id: 'dashboard', label: 'Overview', icon: LayoutDashboard },
-  { id: 'estates', label: 'Estates', icon: Map },
-  { id: 'plot-tracker', label: 'Visual Plot Tracker', icon: Grid3X3 },
-  { id: 'sales', label: 'Sales & Payments', icon: DollarSign },
-  { id: 'agents', label: 'Agent Referral Tree', icon: GitBranch },
-  { id: 'cms', label: 'CMS Setup', icon: Settings },
+interface NavItem {
+  id: PortalView;
+  label: string;
+  icon: React.ElementType;
+}
+
+interface NavSection {
+  label: string;
+  items: NavItem[];
+}
+
+const navSections: NavSection[] = [
+  {
+    label: "Overview",
+    items: [{ id: "dashboard", label: "Dashboard", icon: LayoutDashboard }],
+  },
+  {
+    label: "Estates & Plots",
+    items: [
+      { id: "estates", label: "Estates Setup", icon: Building2 },
+      { id: "plot-tracker", label: "Visual Plot Tracker", icon: Map },
+    ],
+  },
+  {
+    label: "Users & Clients",
+    items: [
+      { id: "clients", label: "Clients & Sales", icon: Users },
+      { id: "staff", label: "Staff & Roles", icon: UserCheck },
+      { id: "agents", label: "Agents & Network", icon: GitBranch },
+    ],
+  },
+  {
+    label: "Finance",
+    items: [
+      { id: "payments", label: "Payments & Debtors", icon: CreditCard },
+      { id: "agent-pay", label: "Agent Pay Ledger", icon: Wallet },
+    ],
+  },
+  {
+    label: "Operations",
+    items: [
+      { id: "crm", label: "CRM, Email & Letters", icon: FileText },
+      { id: "tasks", label: "Tasks & Attendance", icon: ClipboardList },
+      { id: "audit", label: "Audit Log", icon: Shield },
+    ],
+  },
+  {
+    label: "Website",
+    items: [{ id: "cms", label: "Website Setup (CMS)", icon: Globe }],
+  },
 ];
 
 interface SidebarProps {
@@ -29,63 +84,162 @@ interface SidebarProps {
   onCloseMobile: () => void;
 }
 
-export default function Sidebar({ activeView, onNavigate, mobileOpen, onCloseMobile }: SidebarProps) {
+function SidebarSection({
+  section,
+  activeView,
+  onNavigate,
+  onCloseMobile,
+}: {
+  section: NavSection;
+  activeView: PortalView;
+  onNavigate: (v: PortalView) => void;
+  onCloseMobile: () => void;
+}) {
+  const [open, setOpen] = useState(true);
+
+  return (
+    <div className="mb-1.5">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        className="w-full flex items-center justify-between px-3 py-1.5 mb-0.5 group"
+      >
+        <span className="text-[10px] uppercase tracking-widest font-semibold text-white/40 group-hover:text-white/65 transition-colors">
+          {section.label}
+        </span>
+        <ChevronDown
+          size={11}
+          className={`text-white/30 transition-transform duration-200 ${
+            open ? "rotate-0" : "-rotate-90"
+          }`}
+        />
+      </button>
+
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            className="overflow-hidden"
+          >
+            {section.items.map((item) => {
+              const isActive = activeView === item.id;
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => {
+                    onNavigate(item.id);
+                    onCloseMobile();
+                  }}
+                  className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-[13px] transition-all duration-150 mb-0.5 ${
+                    isActive
+                      ? "bg-white/15 text-white font-medium shadow-sm"
+                      : "text-white/65 hover:text-white hover:bg-white/10"
+                  }`}
+                >
+                  <item.icon
+                    size={16}
+                    className={isActive ? "text-white" : "text-white/60"}
+                  />
+                  <span className="flex-1 text-left truncate">{item.label}</span>
+                  {isActive && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-red-stat flex-shrink-0" />
+                  )}
+                </button>
+              );
+            })}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+export default function Sidebar({
+  activeView,
+  onNavigate,
+  mobileOpen,
+  onCloseMobile,
+}: SidebarProps) {
+  const router = useRouter();
+
+  const handleSignOut = async () => {
+    try {
+      await apiFetch("/auth/logout", { method: "POST" });
+    } catch {
+      // ignore
+    } finally {
+      router.push("/portal/login");
+    }
+  };
+
   const content = (
-    <div className="flex flex-col h-full w-64 bg-charcoal text-canvas">
-      <div className="flex items-center justify-between px-5 h-16 border-b border-canvas/10">
-        <div className="flex items-center gap-2.5">
-          <img src="/images/logo-mark.png" alt="DRS" className="w-7 h-7 object-contain brightness-200" />
-          <div className="leading-none">
-            <span className="font-display text-sm text-canvas">De Reality Spec</span>
-            <p className="text-[10px] text-canvas/40 mt-0.5 tracking-wider uppercase">REMS Portal</p>
+    <div className="flex flex-col h-full w-64 bg-purple-deep text-white border-r border-white/10">
+      {/* Brand header */}
+      <div className="flex items-center justify-between px-4 h-16 border-b border-white/10 flex-shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-9 h-9 rounded-full bg-white p-0.5 flex items-center justify-center flex-shrink-0 shadow-sm">
+            <img
+              src="/images/logo-mark.png"
+              alt="DRS"
+              className="w-full h-full object-contain rounded-full"
+            />
+          </div>
+          <div className="leading-none truncate">
+            <span className="font-semibold text-sm text-white block truncate">
+              De Reality Spec
+            </span>
+            <p className="text-[10px] text-white/50 mt-1 tracking-wider uppercase">
+              REMS Portal
+            </p>
           </div>
         </div>
-        <button onClick={onCloseMobile} className="lg:hidden p-1 text-canvas/40 hover:text-canvas">
+        <button
+          onClick={onCloseMobile}
+          className="lg:hidden p-1 text-white/50 hover:text-white transition-colors"
+          aria-label="Close sidebar"
+        >
           <X size={18} />
         </button>
       </div>
 
-      <nav className="flex-1 py-4 px-3 space-y-0.5 overflow-y-auto scrollbar-thin">
-        {navItems.map((item) => {
-          const isActive = activeView === item.id || (item.id === 'dashboard' && activeView === 'estates');
-          return (
-            <button
-              key={item.id}
-              onClick={() => {
-                onNavigate(item.id);
-                onCloseMobile();
-              }}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-all duration-150 ${
-                isActive
-                  ? 'bg-purple-brand text-canvas font-medium'
-                  : 'text-canvas/55 hover:text-canvas/80 hover:bg-canvas/5'
-              }`}
-            >
-              <item.icon size={17} />
-              {item.label}
-            </button>
-          );
-        })}
+      {/* Navigation */}
+      <nav className="flex-1 py-4 px-3 overflow-y-auto scrollbar-thin">
+        {navSections.map((section) => (
+          <SidebarSection
+            key={section.label}
+            section={section}
+            activeView={activeView}
+            onNavigate={onNavigate}
+            onCloseMobile={onCloseMobile}
+          />
+        ))}
       </nav>
 
-      <div className="px-4 py-4 border-t border-canvas/10">
+      {/* Footer */}
+      <div className="px-3 py-3 border-t border-white/10 space-y-1 flex-shrink-0">
         <Link
           href="/"
-          className="flex items-center gap-2 text-xs text-canvas/40 hover:text-canvas/70 transition-colors"
+          className="flex items-center gap-3 px-3 py-2 rounded-lg text-[13px] text-white/65 hover:text-white hover:bg-white/10 transition-all"
         >
-          <Home size={14} />
-          Back to Website
+          <Home size={15} className="text-white/60 flex-shrink-0" />
+          Public Website
         </Link>
+        <button
+          onClick={handleSignOut}
+          className="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-[13px] text-white/65 hover:text-red-300 hover:bg-red-stat/20 transition-all"
+        >
+          <LogOut size={15} className="text-white/60 flex-shrink-0" />
+          Sign Out
+        </button>
       </div>
     </div>
   );
 
   return (
     <>
-      <div className="hidden lg:block flex-shrink-0">
-        {content}
-      </div>
-
+      <div className="hidden lg:block flex-shrink-0">{content}</div>
       <AnimatePresence>
         {mobileOpen && (
           <>
@@ -97,11 +251,11 @@ export default function Sidebar({ activeView, onNavigate, mobileOpen, onCloseMob
               className="fixed inset-0 bg-charcoal/50 z-40 lg:hidden"
             />
             <motion.div
-              initial={{ x: -280 }}
+              initial={{ x: -260 }}
               animate={{ x: 0 }}
-              exit={{ x: -280 }}
-              transition={{ type: 'spring', damping: 25, stiffness: 250 }}
-              className="fixed left-0 top-0 bottom-0 z-50 lg:hidden"
+              exit={{ x: -260 }}
+              transition={{ type: "spring", damping: 28, stiffness: 280 }}
+              className="fixed left-0 top-0 bottom-0 z-50 lg:hidden shadow-2xl"
             >
               {content}
             </motion.div>

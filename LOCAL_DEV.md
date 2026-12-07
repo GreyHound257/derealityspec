@@ -16,7 +16,7 @@ Navigate to the backend directory and set up your virtual environment:
 ```bash
 cd backend
 python -m venv venv
-source venv/bin/activate
+.\venv\Scripts\activate
 ```
 
 Install the dependencies:
@@ -93,6 +93,9 @@ curl -X 'POST' \
 ```
 
 ### Log In to the Portal
-1. Open `http://localhost:3000/portal/login` in your browser.
-2. Enter the credentials (`admin@derealityspec.com` / `securepassword123`).
-3. Upon success, you will receive an `access_token` stored as an HTTP-only cookie, and you will be redirected.
+1. Ensure **both** servers are running (`uvicorn main:app --reload --port 8000` in `backend/` and `npm run dev` in `frontend/`).
+2. Open `http://localhost:3000/portal/login` in your browser.
+3. Current seeded Admin credentials in Neon PostgreSQL:
+   - Email: `admin@derealityspec.com`
+   - Password: `password` *(change this after first login via Forgot Password or Staff & Roles)*
+4. Upon success, you will receive an `access_token` stored as an HTTP-only cookie and be redirected to `/portal`.

@@ -28,17 +28,17 @@ export default function CTASection() {
 
             <div className="flex flex-wrap gap-4 mb-10">
               <a
-                href="#contact"
+                href="/register"
                 className="inline-flex items-center gap-2 px-6 py-3 bg-purple-brand hover:bg-purple-deep text-canvas text-sm font-medium rounded-md transition-colors duration-200"
               >
-                Get Started
+                Register &amp; Reserve Plot
                 <ArrowRight size={16} />
               </a>
               <a
-                href="#contact"
+                href="#estates"
                 className="inline-flex items-center gap-2 px-6 py-3 bg-canvas/10 hover:bg-canvas/15 text-canvas text-sm font-medium rounded-md border border-canvas/10 transition-colors duration-200"
               >
-                Request Brochure
+                Explore Estates
               </a>
             </div>
 

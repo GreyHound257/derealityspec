@@ -1,111 +1,467 @@
 "use client";
-import { useState } from 'react';
-import { motion } from 'framer-motion';
-import { Search, Filter, ZoomIn, ZoomOut, RotateCcw } from 'lucide-react';
-import InteractiveMap, { Plot, PlotStatus, statusConfig, generatePlots } from '../InteractiveMap';
+
+import { useEffect, useRef, useState } from "react";
+import { motion } from "framer-motion";
+import {
+  Search,
+  Filter,
+  ZoomIn,
+  ZoomOut,
+  RotateCcw,
+  Check,
+  AlertCircle,
+} from "lucide-react";
+import { apiFetch } from "@/lib/api";
+import { fmtNgn } from "@/lib/format";
+import { usePortalContext } from "@/app/(portal)/context";
+
+type PlotStatus = "available" | "reserved" | "pending" | "sold" | "revoked";
+
+interface EstateOption {
+  id: string;
+  name: string;
+  location?: string;
+  svg_master_plan?: string | null;
+}
+
+interface PlotItem {
+  id: string;
+  estate_id: string;
+  plot_number: string;
+  street_name?: string;
+  svg_id?: string;
+  size_sqm: number;
+  rate_per_sqm: number;
+  total_price: number;
+  status: PlotStatus;
+  client_id?: string;
+  client_name?: string;
+  prototype_name?: string;
+}
+
+interface ClientOption {
+  id: string;
+  full_name: string;
+  email: string;
+}
+
+const statusConfig: Record<
+  PlotStatus,
+  { color: string; label: string; bg: string; text: string }
+> = {
+  available: {
+    color: "#16A34A",
+    label: "Available",
+    bg: "bg-green-stat/10",
+    text: "text-green-stat",
+  },
+  reserved: {
+    color: "#D97706",
+    label: "Reserved",
+    bg: "bg-amber-stat/10",
+    text: "text-amber-stat",
+  },
+  pending: {
+    color: "#EAB308",
+    label: "Pending Verification",
+    bg: "bg-amber-stat/10",
+    text: "text-amber-stat",
+  },
+  sold: {
+    color: "#CC0000",
+    label: "Sold",
+    bg: "bg-red-stat/10",
+    text: "text-red-stat",
+  },
+  revoked: {
+    color: "#6B7280",
+    label: "Revoked",
+    bg: "bg-charcoal/10",
+    text: "text-charcoal-muted",
+  },
+};
 
 export default function PlotTracker() {
-  const [plots] = useState<Plot[]>(generatePlots());
-  const [selectedPlot, setSelectedPlot] = useState<Plot | null>(null);
-  const [filter, setFilter] = useState<PlotStatus | 'all'>('all');
+  const { selectedEstateId, setSelectedEstateId } = usePortalContext();
+  const [estates, setEstates] = useState<EstateOption[]>([]);
+  const [activeEstateId, setActiveEstateId] = useState<string>("");
+  const [plots, setPlots] = useState<PlotItem[]>([]);
+  const [clients, setClients] = useState<ClientOption[]>([]);
+  const [selectedPlot, setSelectedPlot] = useState<PlotItem | null>(null);
+  const [filter, setFilter] = useState<PlotStatus | "all">("all");
   const [zoom, setZoom] = useState(1);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState("");
+  const [hoveredPlot, setHoveredPlot] = useState<PlotItem | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [assignClientId, setAssignClientId] = useState("");
+  const [feedback, setFeedback] = useState("");
+  const svgHostRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    Promise.all([apiFetch("/estates/"), apiFetch("/clients/")])
+      .then(([estList, cliList]) => {
+        setEstates(estList || []);
+        setClients(cliList || []);
+        const initial =
+          selectedEstateId || (estList?.[0]?.id ? estList[0].id : "");
+        setActiveEstateId(initial);
+      })
+      .catch(() => {});
+  }, [selectedEstateId]);
+
+  useEffect(() => {
+    if (!activeEstateId) return;
+    setSelectedPlot(null);
+    apiFetch(`/estates/${activeEstateId}/plots`)
+      .then((data: PlotItem[]) => setPlots(data || []))
+      .catch(() => setPlots([]));
+  }, [activeEstateId]);
+
+  const activeEstate = estates.find((e) => e.id === activeEstateId) || null;
+
+  // Bind dynamic colors and click handlers when estate has a custom SVG master plan
+  useEffect(() => {
+    if (!activeEstate?.svg_master_plan || !svgHostRef.current) return;
+    const container = svgHostRef.current;
+    plots.forEach((p) => {
+      const targetId = p.svg_id || p.plot_number;
+      const el = container.querySelector(`[id="${CSS.escape(targetId)}"]`) as
+        | SVGElement
+        | null;
+      if (el) {
+        const cfg = statusConfig[p.status] || statusConfig.available;
+        el.style.fill = cfg.color;
+        el.style.fillOpacity = selectedPlot?.id === p.id ? "0.7" : "0.35";
+        el.style.stroke = cfg.color;
+        el.style.strokeWidth = selectedPlot?.id === p.id ? "2.5" : "1";
+        el.style.cursor = "pointer";
+        el.onclick = () => {
+          setSelectedPlot(p);
+          setAssignClientId(p.client_id || "");
+        };
+        el.onmouseenter = () => setHoveredPlot(p);
+        el.onmouseleave = () => setHoveredPlot(null);
+      }
+    });
+  }, [activeEstate, plots, selectedPlot]);
 
   const filteredPlots = plots.filter((p) => {
-    if (filter !== 'all' && p.status !== filter) return false;
-    if (searchQuery && !p.id.toLowerCase().includes(searchQuery.toLowerCase())) return false;
+    if (filter !== "all" && p.status !== filter) return false;
+    if (
+      searchQuery &&
+      !p.plot_number.toLowerCase().includes(searchQuery.toLowerCase()) &&
+      !(p.client_name || "").toLowerCase().includes(searchQuery.toLowerCase())
+    ) {
+      return false;
+    }
     return true;
   });
 
   const counts = {
-    available: plots.filter(p => p.status === 'available').length,
-    reserved: plots.filter(p => p.status === 'reserved').length,
-    sold: plots.filter(p => p.status === 'sold').length,
+    available: plots.filter((p) => p.status === "available").length,
+    reserved: plots.filter(
+      (p) => p.status === "reserved" || p.status === "pending"
+    ).length,
+    sold: plots.filter((p) => p.status === "sold").length,
   };
 
+  const handleStatusChange = async (newStatus: PlotStatus) => {
+    if (!selectedPlot || !activeEstateId) return;
+    setSaving(true);
+    setFeedback("");
+    try {
+      const updated: PlotItem = await apiFetch(
+        `/estates/${activeEstateId}/plots/${selectedPlot.id}/status`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({
+            status: newStatus,
+            client_id:
+              newStatus === "available" || newStatus === "revoked"
+                ? null
+                : assignClientId || selectedPlot.client_id || null,
+          }),
+        }
+      );
+      setPlots((prev) =>
+        prev.map((x) => (x.id === updated.id ? updated : x))
+      );
+      setSelectedPlot(updated);
+      setFeedback(`Plot ${updated.plot_number} updated to ${updated.status}`);
+    } catch (e: unknown) {
+      setFeedback(
+        e instanceof Error ? e.message : "Failed to update plot status"
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Layout grid coordinates for auto-generated parcel map
+  const cols = 8;
+
   return (
-    <div className="max-w-7xl mx-auto space-y-6">
+    <div className="max-w-7xl mx-auto space-y-5">
+      {/* Header & Estate Selector */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-lg font-semibold text-charcoal">Visual Plot Tracker</h2>
-          <p className="text-sm text-charcoal-muted">Royal Gardens Estate — Phase 2</p>
+          <h2 className="text-xl font-semibold text-charcoal">
+            Visual Plot Tracker
+          </h2>
+          <p className="text-sm text-charcoal-muted">
+            Interactive estate parcel inventory — gated inside REMS Portal
+          </p>
         </div>
-        <div className="flex items-center gap-3">
+
+        <div className="flex flex-wrap items-center gap-3">
+          <select
+            value={activeEstateId}
+            onChange={(e) => {
+              setActiveEstateId(e.target.value);
+              setSelectedEstateId(e.target.value);
+            }}
+            className="px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas font-medium text-charcoal focus:outline-none focus:border-purple-brand"
+          >
+            {estates.map((est) => (
+              <option key={est.id} value={est.id}>
+                {est.name} {est.location ? `(${est.location})` : ""}
+              </option>
+            ))}
+          </select>
+
           <div className="relative">
-            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-charcoal-faint" />
+            <Search
+              size={14}
+              className="absolute left-3 top-1/2 -translate-y-1/2 text-charcoal-faint"
+            />
             <input
               type="text"
-              placeholder="Search plot ID..."
+              placeholder="Plot # or buyer..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="pl-8 pr-3 py-2 text-sm border border-border-light rounded-lg bg-canvas focus:outline-none focus:border-purple-brand/40 w-44"
+              className="pl-8 pr-3 py-2 text-sm border border-border-light rounded-lg bg-canvas focus:outline-none focus:border-purple-brand w-44"
             />
           </div>
+
           <div className="flex items-center gap-1 bg-canvas border border-border-light rounded-lg p-0.5">
-            {(['all', 'available', 'reserved', 'sold'] as const).map((f) => (
-              <button
-                key={f}
-                onClick={() => setFilter(f)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
-                  filter === f
-                    ? 'bg-charcoal text-canvas'
-                    : 'text-charcoal-muted hover:text-charcoal'
-                }`}
-              >
-                {f === 'all' ? 'All' : statusConfig[f as PlotStatus].label}
-              </button>
-            ))}
+            {(["all", "available", "reserved", "pending", "sold"] as const).map(
+              (f) => (
+                <button
+                  key={f}
+                  onClick={() => setFilter(f)}
+                  className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors capitalize ${
+                    filter === f
+                      ? "bg-purple-brand text-white"
+                      : "text-charcoal-muted hover:text-charcoal"
+                  }`}
+                >
+                  {f}
+                </button>
+              )
+            )}
           </div>
         </div>
       </div>
 
+      {/* Counts */}
       <div className="grid grid-cols-3 gap-4">
-        {(Object.entries(counts) as [PlotStatus, number][]).map(([status, count]) => (
-          <div key={status} className={`flex items-center justify-between p-4 rounded-xl border border-border-light bg-canvas`}>
-            <div>
-              <p className={`text-2xl font-semibold ${statusConfig[status].text}`}>{count}</p>
-              <p className="text-xs text-charcoal-muted mt-0.5">{statusConfig[status].label} Plots</p>
-            </div>
-            <div className={`w-3 h-3 rounded-full`} style={{ backgroundColor: statusConfig[status].color, opacity: 0.6 }} />
+        <div className="flex items-center justify-between p-4 rounded-xl border border-border-light bg-canvas">
+          <div>
+            <p className="text-2xl font-semibold text-green-stat">
+              {counts.available}
+            </p>
+            <p className="text-xs text-charcoal-muted mt-0.5">
+              Available Plots
+            </p>
           </div>
-        ))}
+          <span className="w-3 h-3 rounded-full bg-green-stat" />
+        </div>
+        <div className="flex items-center justify-between p-4 rounded-xl border border-border-light bg-canvas">
+          <div>
+            <p className="text-2xl font-semibold text-amber-stat">
+              {counts.reserved}
+            </p>
+            <p className="text-xs text-charcoal-muted mt-0.5">
+              Reserved / Pending
+            </p>
+          </div>
+          <span className="w-3 h-3 rounded-full bg-amber-stat" />
+        </div>
+        <div className="flex items-center justify-between p-4 rounded-xl border border-border-light bg-canvas">
+          <div>
+            <p className="text-2xl font-semibold text-red-stat">
+              {counts.sold}
+            </p>
+            <p className="text-xs text-charcoal-muted mt-0.5">Sold Plots</p>
+          </div>
+          <span className="w-3 h-3 rounded-full bg-red-stat" />
+        </div>
       </div>
 
+      {/* Main Split: SVG Map + Management Panel */}
       <div className="grid lg:grid-cols-4 gap-6">
-        <div className="lg:col-span-3 bg-canvas rounded-xl border border-border-light">
-          <div className="px-5 py-4 border-b border-border-faint flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-charcoal">Interactive Parcel Map</h3>
+        <div className="lg:col-span-3 bg-canvas rounded-xl border border-border-light overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-border-faint flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <h3 className="text-sm font-semibold text-charcoal">
+                {activeEstate?.name || "Estate Map"}
+              </h3>
+              {hoveredPlot && (
+                <span className="text-xs px-2.5 py-0.5 rounded-full bg-canvas-subtle border border-border-light text-charcoal">
+                  {hoveredPlot.plot_number} · {hoveredPlot.size_sqm} SQM ·{" "}
+                  {fmtNgn(hoveredPlot.total_price)}
+                </span>
+              )}
+            </div>
             <div className="flex items-center gap-1">
-              <button onClick={() => setZoom(Math.min(zoom + 0.2, 2))} className="p-1.5 text-charcoal-muted hover:text-charcoal rounded-md hover:bg-canvas-subtle">
+              <button
+                onClick={() => setZoom((z) => Math.min(z + 0.2, 2.2))}
+                className="p-1.5 text-charcoal-muted hover:text-charcoal rounded-md hover:bg-canvas-subtle"
+              >
                 <ZoomIn size={16} />
               </button>
-              <button onClick={() => setZoom(Math.max(zoom - 0.2, 0.6))} className="p-1.5 text-charcoal-muted hover:text-charcoal rounded-md hover:bg-canvas-subtle">
+              <button
+                onClick={() => setZoom((z) => Math.max(z - 0.2, 0.6))}
+                className="p-1.5 text-charcoal-muted hover:text-charcoal rounded-md hover:bg-canvas-subtle"
+              >
                 <ZoomOut size={16} />
               </button>
-              <button onClick={() => setZoom(1)} className="p-1.5 text-charcoal-muted hover:text-charcoal rounded-md hover:bg-canvas-subtle">
+              <button
+                onClick={() => setZoom(1)}
+                className="p-1.5 text-charcoal-muted hover:text-charcoal rounded-md hover:bg-canvas-subtle"
+              >
                 <RotateCcw size={16} />
               </button>
             </div>
           </div>
-          <InteractiveMap 
-             zoom={zoom} 
-             filteredPlots={filteredPlots} 
-             selectedPlot={selectedPlot} 
-             onPlotSelect={setSelectedPlot} 
-          />
-          <div className="px-5 py-3 border-t border-border-faint flex items-center gap-5">
+
+          <div className="p-5 overflow-auto max-h-[540px] bg-canvas-subtle/40">
+            {plots.length === 0 ? (
+              <div className="py-16 text-center text-sm text-charcoal-muted">
+                No plots found in this estate. Add or bulk-generate plots in Estates Setup.
+              </div>
+            ) : activeEstate?.svg_master_plan ? (
+              <div
+                ref={svgHostRef}
+                style={{
+                  transform: `scale(${zoom})`,
+                  transformOrigin: "top left",
+                  transition: "transform 0.2s",
+                }}
+                dangerouslySetInnerHTML={{
+                  __html: activeEstate.svg_master_plan,
+                }}
+              />
+            ) : (
+              <div
+                style={{
+                  transform: `scale(${zoom})`,
+                  transformOrigin: "top left",
+                  transition: "transform 0.2s",
+                }}
+              >
+                <svg
+                  viewBox={`0 0 ${cols * 76 + 32} ${
+                    Math.ceil(filteredPlots.length / cols) * 62 + 56
+                  }`}
+                  className="w-full h-auto min-w-[540px]"
+                >
+                  <text
+                    x={(cols * 76 + 32) / 2}
+                    y="18"
+                    textAnchor="middle"
+                    className="fill-charcoal-faint text-[9px] uppercase tracking-widest"
+                  >
+                    Estate Access Road — {activeEstate?.name}
+                  </text>
+                  <line
+                    x1="16"
+                    y1="26"
+                    x2={cols * 76 + 16}
+                    y2="26"
+                    stroke="#D1D5DB"
+                    strokeWidth="1.5"
+                    strokeDasharray="5,4"
+                  />
+
+                  {filteredPlots.map((plot, idx) => {
+                    const col = idx % cols;
+                    const row = Math.floor(idx / cols);
+                    const x = col * 76 + 16;
+                    const y = row * 62 + 40;
+                    const cfg =
+                      statusConfig[plot.status] || statusConfig.available;
+                    const isSelected = selectedPlot?.id === plot.id;
+
+                    return (
+                      <g
+                        key={plot.id}
+                        onClick={() => {
+                          setSelectedPlot(plot);
+                          setAssignClientId(plot.client_id || "");
+                          setFeedback("");
+                        }}
+                        onMouseEnter={() => setHoveredPlot(plot)}
+                        onMouseLeave={() => setHoveredPlot(null)}
+                        className="cursor-pointer"
+                      >
+                        <rect
+                          x={x}
+                          y={y}
+                          width={68}
+                          height={52}
+                          rx={6}
+                          fill={cfg.color}
+                          fillOpacity={isSelected ? 0.38 : 0.16}
+                          stroke={cfg.color}
+                          strokeWidth={isSelected ? 2.2 : 1}
+                          strokeOpacity={isSelected ? 1 : 0.5}
+                        />
+                        <text
+                          x={x + 34}
+                          y={y + 24}
+                          textAnchor="middle"
+                          className="text-[9px] font-semibold fill-charcoal pointer-events-none select-none"
+                        >
+                          {plot.plot_number}
+                        </text>
+                        <text
+                          x={x + 34}
+                          y={y + 37}
+                          textAnchor="middle"
+                          className="text-[7px] fill-charcoal-muted pointer-events-none select-none"
+                        >
+                          {plot.size_sqm} SQM
+                        </text>
+                      </g>
+                    );
+                  })}
+                </svg>
+              </div>
+            )}
+          </div>
+
+          <div className="px-5 py-3 border-t border-border-faint flex flex-wrap items-center gap-5 bg-canvas">
             {Object.entries(statusConfig).map(([key, cfg]) => (
               <div key={key} className="flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-sm" style={{ backgroundColor: cfg.color, opacity: 0.3 }} />
-                <span className="text-[11px] text-charcoal-muted">{cfg.label}</span>
+                <span
+                  className="w-3 h-3 rounded-sm"
+                  style={{ backgroundColor: cfg.color, opacity: 0.45 }}
+                />
+                <span className="text-[11px] text-charcoal-muted">
+                  {cfg.label}
+                </span>
               </div>
             ))}
           </div>
         </div>
 
-        <div className="bg-canvas rounded-xl border border-border-light">
+        {/* Plot Management Sidebar */}
+        <div className="bg-canvas rounded-xl border border-border-light self-start">
           <div className="px-5 py-4 border-b border-border-faint">
-            <h3 className="text-sm font-semibold text-charcoal">Plot Details</h3>
+            <h3 className="text-sm font-semibold text-charcoal">
+              Plot Inspector
+            </h3>
           </div>
           <div className="p-5">
             {selectedPlot ? (
@@ -116,41 +472,119 @@ export default function PlotTracker() {
                 className="space-y-4"
               >
                 <div className="text-center p-4 bg-canvas-subtle rounded-lg border border-border-faint">
-                  <p className="text-lg font-semibold text-charcoal">{selectedPlot.id}</p>
-                  <span className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-medium mt-1 ${statusConfig[selectedPlot.status].bg} ${statusConfig[selectedPlot.status].text}`}>
-                    {statusConfig[selectedPlot.status].label}
+                  <p className="text-lg font-semibold text-charcoal font-mono">
+                    {selectedPlot.plot_number}
+                  </p>
+                  <span
+                    className={`inline-flex px-2.5 py-0.5 rounded-full text-[11px] font-medium mt-1 ${
+                      (
+                        statusConfig[selectedPlot.status] ||
+                        statusConfig.available
+                      ).bg
+                    } ${
+                      (
+                        statusConfig[selectedPlot.status] ||
+                        statusConfig.available
+                      ).text
+                    }`}
+                  >
+                    {
+                      (
+                        statusConfig[selectedPlot.status] ||
+                        statusConfig.available
+                      ).label
+                    }
                   </span>
                 </div>
-                <div className="space-y-3">
-                  <div className="flex justify-between text-sm">
+
+                <div className="space-y-2.5 text-sm">
+                  <div className="flex justify-between">
                     <span className="text-charcoal-muted">Size</span>
-                    <span className="font-medium text-charcoal">{selectedPlot.size}</span>
+                    <span className="font-medium text-charcoal">
+                      {selectedPlot.size_sqm} SQM
+                    </span>
                   </div>
-                  <div className="flex justify-between text-sm">
-                    <span className="text-charcoal-muted">Row</span>
-                    <span className="font-medium text-charcoal">{selectedPlot.row + 1}</span>
+                  <div className="flex justify-between">
+                    <span className="text-charcoal-muted">Total Price</span>
+                    <span className="font-semibold text-purple-brand">
+                      {fmtNgn(selectedPlot.total_price)}
+                    </span>
                   </div>
-                  <div className="flex justify-between text-sm">
-                    <span className="text-charcoal-muted">Column</span>
-                    <span className="font-medium text-charcoal">{selectedPlot.col + 1}</span>
-                  </div>
-                  {selectedPlot.buyer && (
-                    <div className="flex justify-between text-sm">
-                      <span className="text-charcoal-muted">Status Note</span>
-                      <span className="font-medium text-charcoal text-right">{selectedPlot.buyer}</span>
+                  {selectedPlot.street_name && (
+                    <div className="flex justify-between">
+                      <span className="text-charcoal-muted">Street</span>
+                      <span className="font-medium text-charcoal">
+                        {selectedPlot.street_name}
+                      </span>
+                    </div>
+                  )}
+                  {selectedPlot.client_name && (
+                    <div className="flex justify-between">
+                      <span className="text-charcoal-muted">Assigned To</span>
+                      <span className="font-medium text-charcoal text-right">
+                        {selectedPlot.client_name}
+                      </span>
                     </div>
                   )}
                 </div>
-                {selectedPlot.status === 'available' && (
-                  <button className="w-full py-2.5 bg-purple-brand hover:bg-purple-deep text-canvas text-sm font-medium rounded-lg transition-colors">
-                    Reserve Plot
-                  </button>
+
+                <div className="pt-3 border-t border-border-faint space-y-2.5">
+                  <label className="block text-xs font-medium text-charcoal">
+                    Assign Client (Optional)
+                  </label>
+                  <select
+                    value={assignClientId}
+                    onChange={(e) => setAssignClientId(e.target.value)}
+                    className="w-full px-2.5 py-2 text-xs border border-border-light rounded-lg bg-canvas"
+                  >
+                    <option value="">-- Unassigned --</option>
+                    {clients.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.full_name}
+                      </option>
+                    ))}
+                  </select>
+
+                  <label className="block text-xs font-medium text-charcoal pt-1">
+                    Update Plot Status
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(
+                      ["available", "reserved", "pending", "sold", "revoked"] as PlotStatus[]
+                    ).map((st) => (
+                      <button
+                        key={st}
+                        disabled={saving}
+                        onClick={() => handleStatusChange(st)}
+                        className={`py-2 px-2 text-xs font-medium rounded-lg border transition-colors capitalize ${
+                          selectedPlot.status === st
+                            ? "bg-purple-brand text-white border-purple-brand"
+                            : "border-border-light text-charcoal hover:bg-canvas-subtle"
+                        }`}
+                      >
+                        {st}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {feedback && (
+                  <div className="p-2.5 rounded-lg bg-green-stat/10 text-green-stat text-xs flex items-center gap-1.5">
+                    <Check size={13} />
+                    {feedback}
+                  </div>
                 )}
               </motion.div>
             ) : (
               <div className="text-center py-10">
                 <Filter size={24} className="mx-auto text-charcoal-faint mb-3" />
-                <p className="text-sm text-charcoal-muted">Click a plot on the map to view details</p>
+                <p className="text-sm text-charcoal-muted">
+                  Click any plot on the map to inspect or update status
+                </p>
+                <div className="mt-4 flex items-center justify-center gap-1 text-[11px] text-charcoal-faint">
+                  <AlertCircle size={12} />
+                  Every change is audit-logged
+                </div>
               </div>
             )}
           </div>

@@ -1,0 +1,890 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import {
+  Mail,
+  FileText,
+  Cake,
+  Send,
+  Plus,
+  Printer,
+  Trash2,
+  Check,
+  X,
+} from "lucide-react";
+import { apiFetch } from "@/lib/api";
+import { fmtDateTime } from "@/lib/format";
+
+interface Client {
+  id: string;
+  full_name: string;
+  email: string;
+  estate_id?: string;
+}
+
+interface Agent {
+  id: string;
+  full_name: string;
+  email: string;
+}
+
+interface Estate {
+  id: string;
+  name: string;
+}
+
+interface EmailLog {
+  id: string;
+  recipient_email: string;
+  subject: string;
+  category: string;
+  status: string;
+  provider_response?: string;
+  created_at: string;
+}
+
+interface LetterTemplate {
+  id: string;
+  name: string;
+  letter_type: string;
+  audience: string;
+  body_html: string;
+  terms_html?: string;
+}
+
+interface BirthdayClient {
+  id: string;
+  full_name: string;
+  email: string;
+  dob: string;
+}
+
+export default function CRMAndLetters() {
+  const [tab, setTab] = useState<"messenger" | "automation" | "letters">(
+    "messenger"
+  );
+  const [clients, setClients] = useState<Client[]>([]);
+  const [agents, setAgents] = useState<Agent[]>([]);
+  const [estates, setEstates] = useState<Estate[]>([]);
+  const [emailLogs, setEmailLogs] = useState<EmailLog[]>([]);
+  const [birthdays, setBirthdays] = useState<BirthdayClient[]>([]);
+  const [templates, setTemplates] = useState<LetterTemplate[]>([]);
+  const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(
+    null
+  );
+
+  // Email Messenger state (Email ONLY - no SMS)
+  const [audience, setAudience] = useState<
+    "all_clients" | "by_estate" | "all_agents" | "custom"
+  >("all_clients");
+  const [filterEstateId, setFilterEstateId] = useState("");
+  const [selectedEmails, setSelectedEmails] = useState<string[]>([]);
+  const [customEmails, setCustomEmails] = useState("");
+  const [nodemailerUrl, setNodemailerUrl] = useState("");
+  const [emailSubject, setEmailSubject] = useState("");
+  const [emailBody, setEmailBody] = useState("");
+
+  // Automation settings
+  const [debtorCfg, setDebtorCfg] = useState({
+    welcome_message: "",
+    payment_notification: "",
+    debtor_reminder_message: "",
+    notify_on_price_review: true,
+    notify_debtors_on_due_date: true,
+    days_before_due: 7,
+  });
+  const [bdayCfg, setBdayCfg] = useState({
+    enabled: true,
+    subject: "Happy Birthday from De Reality Spec Ltd.!",
+    message: "",
+  });
+
+  // Letter Engine
+  const [activeTemplateId, setActiveTemplateId] = useState<string>("");
+  const [letterVars, setLetterVars] = useState({
+    client_name: "",
+    plot_number: "",
+    estate_name: "",
+    amount: "",
+    date: new Date().toISOString().slice(0, 10),
+  });
+  const [renderedHtml, setRenderedHtml] = useState("");
+  const [newTpl, setNewTpl] = useState({
+    name: "",
+    letter_type: "allocation",
+    audience: "Clients",
+    body_html:
+      "<p>Dear {{client_name}},</p><p>Plot {{plot_number}} at {{estate_name}} ({{amount}}) on {{date}}.</p>",
+    terms_html: "",
+  });
+  const [creatingTpl, setCreatingTpl] = useState(false);
+
+  const notify = (type: "ok" | "err", text: string) => {
+    setMsg({ type, text });
+    setTimeout(() => setMsg(null), 4000);
+  };
+
+  const loadAll = async () => {
+    try {
+      const [cli, ag, est, logs, crmSet, bdays, tpls] = await Promise.all([
+        apiFetch("/clients/"),
+        apiFetch("/agents/"),
+        apiFetch("/estates/"),
+        apiFetch("/crm/email/logs"),
+        apiFetch("/crm/settings"),
+        apiFetch("/crm/birthdays"),
+        apiFetch("/letters/templates"),
+      ]);
+      setClients(cli || []);
+      setAgents(ag || []);
+      setEstates(est || []);
+      setEmailLogs(logs || []);
+      setBirthdays(bdays || []);
+      setTemplates(tpls || []);
+      if (tpls?.[0]?.id && !activeTemplateId) {
+        setActiveTemplateId(tpls[0].id);
+      }
+      if (crmSet?.debtors_automation) setDebtorCfg(crmSet.debtors_automation);
+      if (crmSet?.birthday_automation) setBdayCfg(crmSet.birthday_automation);
+      setSelectedEmails((cli || []).map((c: Client) => c.email));
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    loadAll();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Recompute candidate recipients when audience changes
+  const candidateRecipients = (() => {
+    if (audience === "all_clients") {
+      return clients.map((c) => ({ name: c.full_name, email: c.email }));
+    }
+    if (audience === "by_estate") {
+      return clients
+        .filter((c) => !filterEstateId || c.estate_id === filterEstateId)
+        .map((c) => ({ name: c.full_name, email: c.email }));
+    }
+    if (audience === "all_agents") {
+      return agents.map((a) => ({ name: a.full_name, email: a.email }));
+    }
+    return [];
+  })();
+
+  const handleSendEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const recipients =
+      audience === "custom"
+        ? customEmails
+            .split(",")
+            .map((x) => x.trim())
+            .filter(Boolean)
+        : selectedEmails;
+    if (recipients.length === 0) {
+      notify("err", "Select at least one recipient");
+      return;
+    }
+    try {
+      const resp = await apiFetch("/crm/email/send", {
+        method: "POST",
+        body: JSON.stringify({
+          recipients,
+          subject: emailSubject,
+          body_html: emailBody,
+          category: "manual",
+          nodemailer_url: nodemailerUrl || null,
+        }),
+      });
+      notify(
+        "ok",
+        resp.configured
+          ? `Dispatched to ${recipients.length} recipient(s) via Nodemailer API`
+          : `Saved ${recipients.length} email(s) to outbox log (set NODEMAILER_API_URL in backend .env or URL field to deliver live)`
+      );
+      setEmailSubject("");
+      setEmailBody("");
+      await loadAll();
+    } catch (e: unknown) {
+      notify("err", e instanceof Error ? e.message : "Email dispatch failed");
+    }
+  };
+
+  const handleSaveAutomation = async () => {
+    try {
+      await Promise.all([
+        apiFetch("/crm/settings/debtors_automation", {
+          method: "PUT",
+          body: JSON.stringify({ value: debtorCfg }),
+        }),
+        apiFetch("/crm/settings/birthday_automation", {
+          method: "PUT",
+          body: JSON.stringify({ value: bdayCfg }),
+        }),
+      ]);
+      notify("ok", "CRM & Birthday automation settings saved");
+    } catch (e: unknown) {
+      notify("err", e instanceof Error ? e.message : "Save failed");
+    }
+  };
+
+  const handleGenerateLetter = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeTemplateId) return;
+    try {
+      const res = await apiFetch(
+        `/letters/templates/${activeTemplateId}/generate`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            client_name: letterVars.client_name,
+            plot_number: letterVars.plot_number,
+            estate_name: letterVars.estate_name,
+            amount: letterVars.amount ? Number(letterVars.amount) : null,
+            date: letterVars.date,
+          }),
+        }
+      );
+      setRenderedHtml(res.rendered_html);
+    } catch (e: unknown) {
+      notify("err", e instanceof Error ? e.message : "Generation failed");
+    }
+  };
+
+  const handleCreateTemplate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const created = await apiFetch("/letters/templates", {
+        method: "POST",
+        body: JSON.stringify(newTpl),
+      });
+      notify("ok", `Template "${created.name}" created`);
+      setCreatingTpl(false);
+      setActiveTemplateId(created.id);
+      await loadAll();
+    } catch (e: unknown) {
+      notify("err", e instanceof Error ? e.message : "Failed to create template");
+    }
+  };
+
+  const handlePrintLetter = () => {
+    if (!renderedHtml) return;
+    const w = window.open("", "_blank", "width=800,height=700");
+    if (!w) return;
+    w.document.write(
+      `<html><head><title>De Reality Spec Official Letter</title></head><body style="padding:40px">${renderedHtml}<script>window.print();</script></body></html>`
+    );
+    w.document.close();
+  };
+
+  return (
+    <div className="max-w-7xl mx-auto space-y-5">
+      <div>
+        <h2 className="text-xl font-semibold text-charcoal">
+          CRM, Nodemailer & Legal Letters
+        </h2>
+        <p className="text-sm text-charcoal-muted">
+          Email-only client messaging via Nodemailer API, debtors/birthday triggers, and dynamic legal letter generation
+        </p>
+      </div>
+
+      {msg && (
+        <div
+          className={`px-4 py-3 rounded-xl text-sm flex items-center gap-2 border ${
+            msg.type === "ok"
+              ? "bg-green-stat/10 border-green-stat/20 text-green-stat"
+              : "bg-red-stat/10 border-red-stat/20 text-red-stat"
+          }`}
+        >
+          {msg.type === "ok" ? <Check size={15} /> : <X size={15} />}
+          {msg.text}
+        </div>
+      )}
+
+      {/* Tabs */}
+      <div className="flex gap-2 border-b border-border-light">
+        {[
+          { id: "messenger", label: "Email Messenger (Nodemailer)", icon: Mail },
+          {
+            id: "automation",
+            label: "Debtors & Birthday Automation",
+            icon: Cake,
+          },
+          { id: "letters", label: "Legal Letter Engine", icon: FileText },
+        ].map((t) => (
+          <button
+            key={t.id}
+            onClick={() => setTab(t.id as typeof tab)}
+            className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors ${
+              tab === t.id
+                ? "border-purple-brand text-purple-brand"
+                : "border-transparent text-charcoal-muted hover:text-charcoal"
+            }`}
+          >
+            <t.icon size={15} />
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Tab 1: Email Messenger (like video scene12031, email-only) */}
+      {tab === "messenger" && (
+        <div className="grid lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-4 bg-canvas rounded-xl border border-border-light p-4 space-y-3 self-start">
+            <h3 className="text-sm font-semibold text-charcoal">
+              Select Recipients
+            </h3>
+            <select
+              value={audience}
+              onChange={(e) => {
+                const next = e.target.value as typeof audience;
+                setAudience(next);
+                if (next === "all_clients")
+                  setSelectedEmails(clients.map((c) => c.email));
+                if (next === "all_agents")
+                  setSelectedEmails(agents.map((a) => a.email));
+              }}
+              className="w-full px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+            >
+              <option value="all_clients">All Clients</option>
+              <option value="by_estate">Clients by Estate</option>
+              <option value="all_agents">All Agents / Marketers</option>
+              <option value="custom">Custom Emails</option>
+            </select>
+
+            {audience === "by_estate" && (
+              <select
+                value={filterEstateId}
+                onChange={(e) => {
+                  setFilterEstateId(e.target.value);
+                  const matches = clients
+                    .filter(
+                      (c) => !e.target.value || c.estate_id === e.target.value
+                    )
+                    .map((c) => c.email);
+                  setSelectedEmails(matches);
+                }}
+                className="w-full px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+              >
+                <option value="">All Estates</option>
+                {estates.map((es) => (
+                  <option key={es.id} value={es.id}>
+                    {es.name}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {audience === "custom" ? (
+              <textarea
+                rows={4}
+                placeholder="Comma-separated emails..."
+                value={customEmails}
+                onChange={(e) => setCustomEmails(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
+              />
+            ) : (
+              <div className="max-h-72 overflow-y-auto divide-y divide-border-faint border border-border-faint rounded-lg">
+                {candidateRecipients.map((r) => {
+                  const checked = selectedEmails.includes(r.email);
+                  return (
+                    <label
+                      key={r.email}
+                      className="flex items-start gap-2.5 p-2.5 text-xs cursor-pointer hover:bg-canvas-subtle"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setSelectedEmails(
+                            checked
+                              ? selectedEmails.filter((x) => x !== r.email)
+                              : [...selectedEmails, r.email]
+                          )
+                        }
+                        className="mt-0.5"
+                      />
+                      <div>
+                        <p className="font-medium text-charcoal">{r.name}</p>
+                        <p className="text-charcoal-faint">{r.email}</p>
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="lg:col-span-8 space-y-6">
+            <form
+              onSubmit={handleSendEmail}
+              className="bg-canvas rounded-xl border border-border-light p-5 space-y-4"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold text-charcoal">
+                  Compose Email Dispatch
+                </h3>
+                <span className="text-xs px-2.5 py-0.5 rounded-full bg-purple-soft text-purple-brand font-medium">
+                  Email Only · Nodemailer API
+                </span>
+              </div>
+              <input
+                placeholder="Optional Nodemailer API Endpoint URL (overrides backend .env)"
+                value={nodemailerUrl}
+                onChange={(e) => setNodemailerUrl(e.target.value)}
+                className="w-full px-3 py-2 text-xs border border-border-light rounded-lg bg-canvas-subtle"
+              />
+              <input
+                required
+                placeholder="Email Subject *"
+                value={emailSubject}
+                onChange={(e) => setEmailSubject(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
+              />
+              <textarea
+                required
+                rows={6}
+                placeholder="Write HTML or plain text email message..."
+                value={emailBody}
+                onChange={(e) => setEmailBody(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
+              />
+              <button
+                type="submit"
+                className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium bg-purple-brand text-white rounded-lg hover:bg-purple-deep"
+              >
+                <Send size={14} /> Send Email
+              </button>
+            </form>
+
+            {/* Email Dispatch Log */}
+            <div className="bg-canvas rounded-xl border border-border-light overflow-hidden">
+              <div className="px-5 py-3 border-b border-border-faint">
+                <h4 className="text-xs font-semibold uppercase tracking-wider text-charcoal-faint">
+                  Recent Email Dispatch Log
+                </h4>
+              </div>
+              <table className="w-full text-xs">
+                <thead className="bg-canvas-subtle border-b border-border-faint">
+                  <tr>
+                    <th className="text-left px-4 py-2">Recipient</th>
+                    <th className="text-left px-4 py-2">Subject</th>
+                    <th className="text-left px-4 py-2">Status</th>
+                    <th className="text-left px-4 py-2">Date</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {emailLogs.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={4}
+                        className="px-4 py-6 text-center text-charcoal-muted"
+                      >
+                        No emails sent yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    emailLogs.slice(0, 10).map((log) => (
+                      <tr
+                        key={log.id}
+                        className="border-b border-border-faint last:border-0"
+                      >
+                        <td className="px-4 py-2 font-medium">
+                          {log.recipient_email}
+                        </td>
+                        <td className="px-4 py-2">{log.subject}</td>
+                        <td className="px-4 py-2 capitalize">{log.status}</td>
+                        <td className="px-4 py-2 text-charcoal-muted">
+                          {fmtDateTime(log.created_at)}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Tab 2: Debtors & Birthday Automation (matching scenes 00691 & 02671) */}
+      {tab === "automation" && (
+        <div className="grid lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-8 bg-canvas rounded-xl border border-border-light p-6 space-y-5">
+            <h3 className="text-base font-semibold text-charcoal">
+              Clients, Debtors & Birthday Email Automation
+            </h3>
+            <div className="space-y-4">
+              <div>
+                <label className="block text-xs font-medium text-charcoal mb-1">
+                  Welcome Email Template
+                </label>
+                <textarea
+                  rows={2}
+                  value={debtorCfg.welcome_message}
+                  onChange={(e) =>
+                    setDebtorCfg({
+                      ...debtorCfg,
+                      welcome_message: e.target.value,
+                    })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-charcoal mb-1">
+                  Payment Confirmation Email Template
+                </label>
+                <textarea
+                  rows={2}
+                  value={debtorCfg.payment_notification}
+                  onChange={(e) =>
+                    setDebtorCfg({
+                      ...debtorCfg,
+                      payment_notification: e.target.value,
+                    })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-charcoal mb-1">
+                  Debtor Due Reminder Email Template
+                </label>
+                <textarea
+                  rows={2}
+                  value={debtorCfg.debtor_reminder_message}
+                  onChange={(e) =>
+                    setDebtorCfg({
+                      ...debtorCfg,
+                      debtor_reminder_message: e.target.value,
+                    })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-charcoal mb-1">
+                  Birthday Greeting Message
+                </label>
+                <textarea
+                  rows={3}
+                  value={bdayCfg.message}
+                  onChange={(e) =>
+                    setBdayCfg({ ...bdayCfg, message: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
+                />
+              </div>
+              <div className="flex flex-wrap gap-6 pt-1 text-xs">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={debtorCfg.notify_on_price_review}
+                    onChange={(e) =>
+                      setDebtorCfg({
+                        ...debtorCfg,
+                        notify_on_price_review: e.target.checked,
+                      })
+                    }
+                  />
+                  Notify clients on Price Review
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={debtorCfg.notify_debtors_on_due_date}
+                    onChange={(e) =>
+                      setDebtorCfg({
+                        ...debtorCfg,
+                        notify_debtors_on_due_date: e.target.checked,
+                      })
+                    }
+                  />
+                  Notify debtors on payment due date
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={bdayCfg.enabled}
+                    onChange={(e) =>
+                      setBdayCfg({ ...bdayCfg, enabled: e.target.checked })
+                    }
+                  />
+                  Auto-send Birthday Emails
+                </label>
+              </div>
+            </div>
+            <button
+              onClick={handleSaveAutomation}
+              className="px-5 py-2.5 text-sm font-medium bg-purple-brand text-white rounded-lg"
+            >
+              Save Automation Settings
+            </button>
+          </div>
+
+          <div className="lg:col-span-4 bg-canvas rounded-xl border border-border-light p-5 self-start space-y-3">
+            <h4 className="text-sm font-semibold text-charcoal flex items-center gap-2">
+              <Cake size={16} className="text-red-stat" /> This Month&apos;s
+              Birthday Clients
+            </h4>
+            {birthdays.length === 0 ? (
+              <p className="text-xs text-charcoal-muted py-4">
+                No clients with a birthday this month.
+              </p>
+            ) : (
+              <div className="divide-y divide-border-faint">
+                {birthdays.map((b) => (
+                  <div
+                    key={b.id}
+                    className="py-2.5 flex items-center justify-between gap-2"
+                  >
+                    <div>
+                      <p className="text-xs font-medium text-charcoal">
+                        {b.full_name}
+                      </p>
+                      <p className="text-[11px] text-charcoal-faint">{b.dob}</p>
+                    </div>
+                    <button
+                      onClick={async () => {
+                        await apiFetch("/crm/email/send", {
+                          method: "POST",
+                          body: JSON.stringify({
+                            recipients: [b.email],
+                            subject: bdayCfg.subject,
+                            body_html: bdayCfg.message.replace(
+                              "{{client_name}}",
+                              b.full_name
+                            ),
+                            category: "birthday",
+                          }),
+                        });
+                        notify("ok", `Birthday greeting queued for ${b.full_name}`);
+                      }}
+                      className="px-2.5 py-1 text-[11px] bg-purple-soft text-purple-brand rounded-md font-medium"
+                    >
+                      Send Wish
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Tab 3: Dynamic Legal Letter Engine (matching scene01771) */}
+      {tab === "letters" && (
+        <div className="grid lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-4 bg-canvas rounded-xl border border-border-light p-4 space-y-3 self-start">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-charcoal">
+                Letter Templates
+              </h3>
+              <button
+                onClick={() => setCreatingTpl((v) => !v)}
+                className="inline-flex items-center gap-1 text-xs font-medium text-purple-brand"
+              >
+                <Plus size={13} /> New
+              </button>
+            </div>
+            <div className="divide-y divide-border-faint">
+              {templates.map((tpl) => (
+                <div
+                  key={tpl.id}
+                  className={`py-2.5 px-3 rounded-lg flex items-center justify-between cursor-pointer ${
+                    activeTemplateId === tpl.id
+                      ? "bg-purple-soft text-purple-brand font-medium"
+                      : "hover:bg-canvas-subtle"
+                  }`}
+                  onClick={() => setActiveTemplateId(tpl.id)}
+                >
+                  <div>
+                    <p className="text-xs">{tpl.name}</p>
+                    <p className="text-[10px] text-charcoal-faint uppercase">
+                      {tpl.letter_type.replace("_", " ")} · {tpl.audience}
+                    </p>
+                  </div>
+                  <button
+                    onClick={async (e) => {
+                      e.stopPropagation();
+                      await apiFetch(`/letters/templates/${tpl.id}`, {
+                        method: "DELETE",
+                      });
+                      loadAll();
+                    }}
+                    className="text-charcoal-faint hover:text-red-stat"
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="lg:col-span-8 space-y-5">
+            {creatingTpl ? (
+              <form
+                onSubmit={handleCreateTemplate}
+                className="bg-canvas rounded-xl border border-border-light p-5 space-y-3"
+              >
+                <h4 className="text-sm font-semibold text-charcoal">
+                  Create Letter Template
+                </h4>
+                <div className="grid sm:grid-cols-3 gap-3">
+                  <input
+                    required
+                    placeholder="Template Name"
+                    value={newTpl.name}
+                    onChange={(e) =>
+                      setNewTpl({ ...newTpl, name: e.target.value })
+                    }
+                    className="px-3 py-2 text-sm border border-border-light rounded-lg"
+                  />
+                  <select
+                    value={newTpl.letter_type}
+                    onChange={(e) =>
+                      setNewTpl({ ...newTpl, letter_type: e.target.value })
+                    }
+                    className="px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+                  >
+                    <option value="allocation">Allocation Letter</option>
+                    <option value="provisional_allocation">
+                      Provisional Allocation
+                    </option>
+                    <option value="offer">Offer Letter</option>
+                    <option value="appointment">Appointment Letter</option>
+                    <option value="employment">Employment Letter</option>
+                  </select>
+                  <select
+                    value={newTpl.audience}
+                    onChange={(e) =>
+                      setNewTpl({ ...newTpl, audience: e.target.value })
+                    }
+                    className="px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+                  >
+                    <option value="Clients">Clients</option>
+                    <option value="Investors">Investors</option>
+                    <option value="Staff">Staff</option>
+                  </select>
+                </div>
+                <textarea
+                  rows={5}
+                  value={newTpl.body_html}
+                  onChange={(e) =>
+                    setNewTpl({ ...newTpl, body_html: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-xs font-mono border border-border-light rounded-lg"
+                />
+                <textarea
+                  rows={2}
+                  placeholder="Terms & Conditions (optional)"
+                  value={newTpl.terms_html}
+                  onChange={(e) =>
+                    setNewTpl({ ...newTpl, terms_html: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-xs border border-border-light rounded-lg"
+                />
+                <button
+                  type="submit"
+                  className="px-4 py-2 text-xs font-medium bg-purple-brand text-white rounded-lg"
+                >
+                  Save Template
+                </button>
+              </form>
+            ) : (
+              <form
+                onSubmit={handleGenerateLetter}
+                className="bg-canvas rounded-xl border border-border-light p-5 space-y-4"
+              >
+                <h4 className="text-sm font-semibold text-charcoal">
+                  Generate Official Letter
+                </h4>
+                <div className="grid sm:grid-cols-3 gap-3">
+                  <input
+                    required
+                    placeholder="Client / Staff Name *"
+                    value={letterVars.client_name}
+                    onChange={(e) =>
+                      setLetterVars({
+                        ...letterVars,
+                        client_name: e.target.value,
+                      })
+                    }
+                    className="px-3 py-2 text-sm border border-border-light rounded-lg"
+                  />
+                  <input
+                    required
+                    placeholder="Estate Name *"
+                    value={letterVars.estate_name}
+                    onChange={(e) =>
+                      setLetterVars({
+                        ...letterVars,
+                        estate_name: e.target.value,
+                      })
+                    }
+                    className="px-3 py-2 text-sm border border-border-light rounded-lg"
+                  />
+                  <input
+                    required
+                    placeholder="Plot # (e.g. RG-A01) *"
+                    value={letterVars.plot_number}
+                    onChange={(e) =>
+                      setLetterVars({
+                        ...letterVars,
+                        plot_number: e.target.value,
+                      })
+                    }
+                    className="px-3 py-2 text-sm border border-border-light rounded-lg"
+                  />
+                  <input
+                    type="number"
+                    placeholder="Amount (₦)"
+                    value={letterVars.amount}
+                    onChange={(e) =>
+                      setLetterVars({ ...letterVars, amount: e.target.value })
+                    }
+                    className="px-3 py-2 text-sm border border-border-light rounded-lg"
+                  />
+                  <input
+                    type="date"
+                    value={letterVars.date}
+                    onChange={(e) =>
+                      setLetterVars({ ...letterVars, date: e.target.value })
+                    }
+                    className="px-3 py-2 text-sm border border-border-light rounded-lg"
+                  />
+                </div>
+                <div className="flex gap-3">
+                  <button
+                    type="submit"
+                    className="px-4 py-2 text-xs font-medium bg-purple-brand text-white rounded-lg"
+                  >
+                    Preview Letter
+                  </button>
+                  {renderedHtml && (
+                    <button
+                      type="button"
+                      onClick={handlePrintLetter}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium border border-border-light rounded-lg"
+                    >
+                      <Printer size={13} /> Print / Save PDF
+                    </button>
+                  )}
+                </div>
+              </form>
+            )}
+
+            {renderedHtml && (
+              <div
+                className="bg-canvas rounded-xl border border-border-light p-8 shadow-sm"
+                dangerouslySetInnerHTML={{ __html: renderedHtml }}
+              />
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

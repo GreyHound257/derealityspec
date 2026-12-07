@@ -15,7 +15,23 @@ const outfit = Outfit({
 
 export const metadata: Metadata = {
   title: "De Reality Spec — Premium Land Banking",
-  description: "Enterprise Real Estate Management System",
+  description:
+    "De Reality Spec Ltd. — Real Estate · Investment · Property Development. Premium land banking, estate management, and investment opportunities.",
+  keywords: ["real estate", "land banking", "property development", "Nigeria", "De Reality Spec"],
+  icons: {
+    icon: [
+      { url: "/favicon.png", type: "image/png" },
+    ],
+    shortcut: "/favicon.png",
+    apple: "/favicon.png",
+  },
+  openGraph: {
+    title: "De Reality Spec Ltd.",
+    description: "Premium Land Banking & Real Estate Development in Nigeria",
+    siteName: "De Reality Spec",
+    locale: "en_NG",
+    type: "website",
+  },
 };
 
 export default function RootLayout({

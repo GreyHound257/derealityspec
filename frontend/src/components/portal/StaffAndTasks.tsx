@@ -1,0 +1,808 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import {
+  UserCheck,
+  Shield,
+  Clock,
+  ClipboardList,
+  MessageSquare,
+  Plus,
+  Check,
+  X,
+} from "lucide-react";
+import { apiFetch } from "@/lib/api";
+import { fmtDateTime } from "@/lib/format";
+import { usePortalContext } from "@/app/(portal)/context";
+
+interface StaffMember {
+  id: string;
+  full_name: string;
+  email: string;
+  phone?: string;
+  department?: string;
+  role_id?: string;
+  role_name?: string;
+  referral_code?: string;
+  is_active: boolean;
+}
+
+interface RoleItem {
+  id: string;
+  name: string;
+  permissions: Record<string, boolean>;
+}
+
+interface AttendanceItem {
+  id: string;
+  user_id: string;
+  user_name?: string;
+  clock_in: string;
+  clock_out?: string;
+  date: string;
+  notes?: string;
+}
+
+interface TaskItem {
+  id: string;
+  title: string;
+  instructions?: string;
+  assigned_to_name?: string;
+  priority: string;
+  status: string;
+  due_date?: string;
+}
+
+interface MemoItem {
+  id: string;
+  sender_name?: string;
+  recipient_name?: string;
+  subject: string;
+  body: string;
+  created_at: string;
+}
+
+export default function StaffAndTasks({
+  initialSection = "staff",
+}: {
+  initialSection?: "staff" | "roles" | "attendance" | "tasks" | "memos";
+}) {
+  const { currentUser } = usePortalContext();
+  const [tab, setTab] = useState(initialSection);
+  const [staff, setStaff] = useState<StaffMember[]>([]);
+  const [roles, setRoles] = useState<RoleItem[]>([]);
+  const [permKeys, setPermKeys] = useState<string[]>([]);
+  const [selectedRoleId, setSelectedRoleId] = useState("");
+  const [attendance, setAttendance] = useState<AttendanceItem[]>([]);
+  const [tasks, setTasks] = useState<TaskItem[]>([]);
+  const [memos, setMemos] = useState<MemoItem[]>([]);
+  const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(
+    null
+  );
+
+  // Forms
+  const [newStaff, setNewStaff] = useState({
+    full_name: "",
+    email: "",
+    password: "",
+    phone: "",
+    department: "Sales & Marketing",
+    role_id: "",
+    referral_code: "",
+  });
+
+  const [newTask, setNewTask] = useState({
+    title: "",
+    instructions: "",
+    assigned_to_id: "",
+    priority: "normal",
+    due_date: "",
+  });
+
+  const [newMemo, setNewMemo] = useState({
+    recipient_id: "",
+    subject: "",
+    body: "",
+  });
+
+  useEffect(() => {
+    setTab(initialSection);
+  }, [initialSection]);
+
+  const notify = (type: "ok" | "err", text: string) => {
+    setMsg({ type, text });
+    setTimeout(() => setMsg(null), 4000);
+  };
+
+  const loadAll = async () => {
+    try {
+      const [st, rl, pk, att, tsk, mem] = await Promise.all([
+        apiFetch("/staff/"),
+        apiFetch("/roles/"),
+        apiFetch("/roles/permission-keys"),
+        apiFetch("/staff/attendance"),
+        apiFetch("/tasks/"),
+        apiFetch("/staff/memos/list"),
+      ]);
+      setStaff(st || []);
+      setRoles(rl || []);
+      setPermKeys(pk?.keys || []);
+      if (rl?.[0]?.id && !selectedRoleId) setSelectedRoleId(rl[0].id);
+      setAttendance(att || []);
+      setTasks(tsk || []);
+      setMemos(mem || []);
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    loadAll();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const selectedRole = roles.find((r) => r.id === selectedRoleId) || null;
+
+  const handleTogglePermission = async (key: string) => {
+    if (!selectedRole) return;
+    const updatedPerms = {
+      ...selectedRole.permissions,
+      [key]: !selectedRole.permissions?.[key],
+    };
+    try {
+      const saved: RoleItem = await apiFetch(`/roles/${selectedRole.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ permissions: updatedPerms }),
+      });
+      setRoles((prev) => prev.map((r) => (r.id === saved.id ? saved : r)));
+      notify("ok", `Updated permission "${key}" for ${saved.name}`);
+    } catch (e: unknown) {
+      notify("err", e instanceof Error ? e.message : "Update failed");
+    }
+  };
+
+  const handleCreateStaff = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiFetch("/staff/", {
+        method: "POST",
+        body: JSON.stringify({
+          ...newStaff,
+          role_id: newStaff.role_id || null,
+          referral_code: newStaff.referral_code || null,
+        }),
+      });
+      notify("ok", "Staff member created");
+      setNewStaff({
+        full_name: "",
+        email: "",
+        password: "",
+        phone: "",
+        department: "Sales & Marketing",
+        role_id: "",
+        referral_code: "",
+      });
+      await loadAll();
+    } catch (e: unknown) {
+      notify("err", e instanceof Error ? e.message : "Create staff failed");
+    }
+  };
+
+  const handleClockIn = async () => {
+    if (!currentUser) return;
+    try {
+      await apiFetch("/staff/attendance/clock-in", {
+        method: "POST",
+        body: JSON.stringify({ user_id: currentUser.id, notes: "Portal Clock-In" }),
+      });
+      notify("ok", "Clocked in successfully");
+      await loadAll();
+    } catch (e: unknown) {
+      notify("err", e instanceof Error ? e.message : "Clock-in failed");
+    }
+  };
+
+  const handleClockOut = async (attId: string) => {
+    try {
+      await apiFetch(`/staff/attendance/clock-out/${attId}`, {
+        method: "POST",
+      });
+      notify("ok", "Clocked out successfully");
+      await loadAll();
+    } catch (e: unknown) {
+      notify("err", e instanceof Error ? e.message : "Clock-out failed");
+    }
+  };
+
+  const handleCreateTask = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiFetch("/tasks/", {
+        method: "POST",
+        body: JSON.stringify({
+          title: newTask.title,
+          instructions: newTask.instructions || null,
+          assigned_to_id: newTask.assigned_to_id || null,
+          priority: newTask.priority,
+          due_date: newTask.due_date ? `${newTask.due_date}T17:00:00Z` : null,
+        }),
+      });
+      notify("ok", "Task assigned");
+      setNewTask({
+        title: "",
+        instructions: "",
+        assigned_to_id: "",
+        priority: "normal",
+        due_date: "",
+      });
+      await loadAll();
+    } catch (e: unknown) {
+      notify("err", e instanceof Error ? e.message : "Task creation failed");
+    }
+  };
+
+  const handleSendMemo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiFetch("/staff/memos", {
+        method: "POST",
+        body: JSON.stringify({
+          recipient_id: newMemo.recipient_id || null,
+          subject: newMemo.subject,
+          body: newMemo.body,
+        }),
+      });
+      notify("ok", "Memo sent");
+      setNewMemo({ recipient_id: "", subject: "", body: "" });
+      await loadAll();
+    } catch (e: unknown) {
+      notify("err", e instanceof Error ? e.message : "Failed to send memo");
+    }
+  };
+
+  return (
+    <div className="max-w-7xl mx-auto space-y-5">
+      <div>
+        <h2 className="text-xl font-semibold text-charcoal">
+          Staff, RBAC Roles & Operations
+        </h2>
+        <p className="text-sm text-charcoal-muted">
+          Manage staff accounts, 25+ granular permissions, attendance clock-in/out, tasks, and memos
+        </p>
+      </div>
+
+      {msg && (
+        <div
+          className={`px-4 py-3 rounded-xl text-sm flex items-center gap-2 border ${
+            msg.type === "ok"
+              ? "bg-green-stat/10 border-green-stat/20 text-green-stat"
+              : "bg-red-stat/10 border-red-stat/20 text-red-stat"
+          }`}
+        >
+          {msg.type === "ok" ? <Check size={15} /> : <X size={15} />}
+          {msg.text}
+        </div>
+      )}
+
+      <div className="flex flex-wrap gap-2 border-b border-border-light">
+        {[
+          { id: "staff", label: `Staff (${staff.length})`, icon: UserCheck },
+          { id: "roles", label: "Role Matrix (25+ Permissions)", icon: Shield },
+          { id: "attendance", label: "Attendance", icon: Clock },
+          { id: "tasks", label: `Tasks (${tasks.length})`, icon: ClipboardList },
+          { id: "memos", label: `Memos (${memos.length})`, icon: MessageSquare },
+        ].map((t) => (
+          <button
+            key={t.id}
+            onClick={() => setTab(t.id as typeof tab)}
+            className={`inline-flex items-center gap-1.5 px-4 py-2.5 text-xs sm:text-sm font-medium border-b-2 transition-colors ${
+              tab === t.id
+                ? "border-purple-brand text-purple-brand"
+                : "border-transparent text-charcoal-muted hover:text-charcoal"
+            }`}
+          >
+            <t.icon size={14} />
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Staff Directory */}
+      {tab === "staff" && (
+        <div className="grid lg:grid-cols-12 gap-6">
+          <form
+            onSubmit={handleCreateStaff}
+            className="lg:col-span-4 bg-canvas rounded-xl border border-border-light p-5 space-y-3 self-start"
+          >
+            <h3 className="text-sm font-semibold text-charcoal flex items-center gap-2">
+              <Plus size={15} /> Add Staff / Marketer
+            </h3>
+            <input
+              required
+              placeholder="Full Name *"
+              value={newStaff.full_name}
+              onChange={(e) =>
+                setNewStaff({ ...newStaff, full_name: e.target.value })
+              }
+              className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
+            />
+            <input
+              required
+              type="email"
+              placeholder="Email *"
+              value={newStaff.email}
+              onChange={(e) =>
+                setNewStaff({ ...newStaff, email: e.target.value })
+              }
+              className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
+            />
+            <input
+              required
+              type="password"
+              placeholder="Temporary Password *"
+              value={newStaff.password}
+              onChange={(e) =>
+                setNewStaff({ ...newStaff, password: e.target.value })
+              }
+              className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
+            />
+            <input
+              placeholder="Phone"
+              value={newStaff.phone}
+              onChange={(e) =>
+                setNewStaff({ ...newStaff, phone: e.target.value })
+              }
+              className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
+            />
+            <input
+              placeholder="Department"
+              value={newStaff.department}
+              onChange={(e) =>
+                setNewStaff({ ...newStaff, department: e.target.value })
+              }
+              className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
+            />
+            <select
+              value={newStaff.role_id}
+              onChange={(e) =>
+                setNewStaff({ ...newStaff, role_id: e.target.value })
+              }
+              className="w-full px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+            >
+              <option value="">-- Select Role --</option>
+              {roles.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name}
+                </option>
+              ))}
+            </select>
+            <input
+              placeholder="Referral Code (e.g. DRS-MKT-01)"
+              value={newStaff.referral_code}
+              onChange={(e) =>
+                setNewStaff({ ...newStaff, referral_code: e.target.value })
+              }
+              className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
+            />
+            <button
+              type="submit"
+              className="w-full py-2.5 text-sm font-medium bg-purple-brand text-white rounded-lg"
+            >
+              Create Account
+            </button>
+          </form>
+
+          <div className="lg:col-span-8 bg-canvas rounded-xl border border-border-light overflow-hidden">
+            <table className="w-full text-sm">
+              <thead className="bg-canvas-subtle border-b border-border-faint">
+                <tr>
+                  {[
+                    "Staff Member",
+                    "Department",
+                    "Role",
+                    "Referral Code",
+                    "Status",
+                  ].map((h) => (
+                    <th
+                      key={h}
+                      className="text-left text-[11px] uppercase tracking-wider text-charcoal-faint font-semibold px-4 py-3"
+                    >
+                      {h}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {staff.map((s) => (
+                  <tr
+                    key={s.id}
+                    className="border-b border-border-faint last:border-0"
+                  >
+                    <td className="px-4 py-3">
+                      <p className="font-medium text-charcoal">{s.full_name}</p>
+                      <p className="text-[11px] text-charcoal-faint">
+                        {s.email}
+                      </p>
+                    </td>
+                    <td className="px-4 py-3 text-xs text-charcoal-muted">
+                      {s.department || "—"}
+                    </td>
+                    <td className="px-4 py-3 text-xs font-medium text-purple-brand">
+                      {s.role_name || "Unassigned"}
+                    </td>
+                    <td className="px-4 py-3 font-mono text-xs">
+                      {s.referral_code || "—"}
+                    </td>
+                    <td className="px-4 py-3">
+                      <span
+                        className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-medium ${
+                          s.is_active
+                            ? "bg-green-stat/10 text-green-stat"
+                            : "bg-red-stat/10 text-red-stat"
+                        }`}
+                      >
+                        {s.is_active ? "Active" : "Disabled"}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* RBAC Role Matrix (matching video scene07081) */}
+      {tab === "roles" && (
+        <div className="grid lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-3 bg-canvas rounded-xl border border-border-light overflow-hidden self-start">
+            <div className="px-4 py-3 border-b border-border-faint text-xs font-semibold uppercase text-charcoal-faint">
+              Roles
+            </div>
+            <div className="divide-y divide-border-faint">
+              {roles.map((r) => (
+                <button
+                  key={r.id}
+                  onClick={() => setSelectedRoleId(r.id)}
+                  className={`w-full text-left px-4 py-3 text-sm ${
+                    selectedRoleId === r.id
+                      ? "bg-purple-soft text-purple-brand font-medium"
+                      : "hover:bg-canvas-subtle"
+                  }`}
+                >
+                  {r.name}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="lg:col-span-9 bg-canvas rounded-xl border border-border-light p-6">
+            {selectedRole ? (
+              <>
+                <h3 className="text-base font-semibold text-charcoal mb-4">
+                  Permissions for {selectedRole.name}
+                </h3>
+                <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-3">
+                  {permKeys.map((key) => {
+                    const checked = Boolean(selectedRole.permissions?.[key]);
+                    return (
+                      <label
+                        key={key}
+                        className="flex items-center gap-2.5 p-2.5 rounded-lg border border-border-faint hover:bg-canvas-subtle cursor-pointer text-xs"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => handleTogglePermission(key)}
+                        />
+                        <span className="capitalize text-charcoal">
+                          {key.replace(/_/g, " ")}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </>
+            ) : (
+              <p className="text-sm text-charcoal-muted">Select a role.</p>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Attendance */}
+      {tab === "attendance" && (
+        <div className="space-y-4">
+          <div className="flex justify-end">
+            <button
+              onClick={handleClockIn}
+              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium bg-green-stat text-white rounded-lg"
+            >
+              <Clock size={14} /> Clock In Now
+            </button>
+          </div>
+          <div className="bg-canvas rounded-xl border border-border-light overflow-hidden">
+            <table className="w-full text-sm">
+              <thead className="bg-canvas-subtle border-b border-border-faint">
+                <tr>
+                  {["Staff", "Date", "Clock In", "Clock Out", "Action"].map(
+                    (h) => (
+                      <th
+                        key={h}
+                        className="text-left text-[11px] uppercase tracking-wider text-charcoal-faint font-semibold px-4 py-3"
+                      >
+                        {h}
+                      </th>
+                    )
+                  )}
+                </tr>
+              </thead>
+              <tbody>
+                {attendance.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={5}
+                      className="px-4 py-8 text-center text-charcoal-muted"
+                    >
+                      No attendance records yet.
+                    </td>
+                  </tr>
+                ) : (
+                  attendance.map((a) => (
+                    <tr
+                      key={a.id}
+                      className="border-b border-border-faint last:border-0"
+                    >
+                      <td className="px-4 py-3 font-medium">
+                        {a.user_name || "Staff"}
+                      </td>
+                      <td className="px-4 py-3 text-xs">{a.date}</td>
+                      <td className="px-4 py-3 text-xs">
+                        {fmtDateTime(a.clock_in)}
+                      </td>
+                      <td className="px-4 py-3 text-xs">
+                        {a.clock_out ? fmtDateTime(a.clock_out) : "Active Shift"}
+                      </td>
+                      <td className="px-4 py-3">
+                        {!a.clock_out && (
+                          <button
+                            onClick={() => handleClockOut(a.id)}
+                            className="px-3 py-1 text-xs bg-amber-stat/15 text-amber-stat rounded-md font-medium"
+                          >
+                            Clock Out
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Tasks (matching video scene13501) */}
+      {tab === "tasks" && (
+        <div className="grid lg:grid-cols-12 gap-6">
+          <form
+            onSubmit={handleCreateTask}
+            className="lg:col-span-4 bg-canvas rounded-xl border border-border-light p-5 space-y-3 self-start"
+          >
+            <h3 className="text-sm font-semibold text-charcoal">
+              Assign New Task
+            </h3>
+            <select
+              value={newTask.assigned_to_id}
+              onChange={(e) =>
+                setNewTask({ ...newTask, assigned_to_id: e.target.value })
+              }
+              className="w-full px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+            >
+              <option value="">-- Assign Staff --</option>
+              {staff.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.full_name}
+                </option>
+              ))}
+            </select>
+            <input
+              required
+              placeholder="Subject / Title *"
+              value={newTask.title}
+              onChange={(e) =>
+                setNewTask({ ...newTask, title: e.target.value })
+              }
+              className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="date"
+                value={newTask.due_date}
+                onChange={(e) =>
+                  setNewTask({ ...newTask, due_date: e.target.value })
+                }
+                className="px-3 py-2 text-xs border border-border-light rounded-lg"
+              />
+              <select
+                value={newTask.priority}
+                onChange={(e) =>
+                  setNewTask({ ...newTask, priority: e.target.value })
+                }
+                className="px-3 py-2 text-xs border border-border-light rounded-lg bg-canvas"
+              >
+                <option value="normal">Normal</option>
+                <option value="high">High</option>
+                <option value="urgent">Urgent</option>
+              </select>
+            </div>
+            <textarea
+              rows={3}
+              placeholder="Instructions..."
+              value={newTask.instructions}
+              onChange={(e) =>
+                setNewTask({ ...newTask, instructions: e.target.value })
+              }
+              className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
+            />
+            <button
+              type="submit"
+              className="w-full py-2.5 text-sm font-medium bg-purple-brand text-white rounded-lg"
+            >
+              Assign Task
+            </button>
+          </form>
+
+          <div className="lg:col-span-8 bg-canvas rounded-xl border border-border-light overflow-hidden">
+            <table className="w-full text-sm">
+              <thead className="bg-canvas-subtle border-b border-border-faint">
+                <tr>
+                  {["Subject", "Assigned To", "Priority", "Status", "Action"].map(
+                    (h) => (
+                      <th
+                        key={h}
+                        className="text-left text-[11px] uppercase tracking-wider text-charcoal-faint font-semibold px-4 py-3"
+                      >
+                        {h}
+                      </th>
+                    )
+                  )}
+                </tr>
+              </thead>
+              <tbody>
+                {tasks.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={5}
+                      className="px-4 py-8 text-center text-charcoal-muted"
+                    >
+                      No tasks assigned yet.
+                    </td>
+                  </tr>
+                ) : (
+                  tasks.map((t) => (
+                    <tr
+                      key={t.id}
+                      className="border-b border-border-faint last:border-0"
+                    >
+                      <td className="px-4 py-3">
+                        <p className="font-medium text-charcoal">{t.title}</p>
+                        {t.instructions && (
+                          <p className="text-[11px] text-charcoal-faint">
+                            {t.instructions}
+                          </p>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-xs">
+                        {t.assigned_to_name || "Unassigned"}
+                      </td>
+                      <td className="px-4 py-3 text-xs capitalize">
+                        {t.priority}
+                      </td>
+                      <td className="px-4 py-3 text-xs capitalize">
+                        {t.status.replace("_", " ")}
+                      </td>
+                      <td className="px-4 py-3">
+                        <select
+                          value={t.status}
+                          onChange={async (e) => {
+                            await apiFetch(`/tasks/${t.id}`, {
+                              method: "PATCH",
+                              body: JSON.stringify({ status: e.target.value }),
+                            });
+                            loadAll();
+                          }}
+                          className="px-2 py-1 text-xs border border-border-light rounded bg-canvas"
+                        >
+                          <option value="pending">Pending</option>
+                          <option value="in_progress">In Progress</option>
+                          <option value="completed">Completed</option>
+                        </select>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Memos (matching video scene13051) */}
+      {tab === "memos" && (
+        <div className="grid lg:grid-cols-12 gap-6">
+          <form
+            onSubmit={handleSendMemo}
+            className="lg:col-span-4 bg-canvas rounded-xl border border-border-light p-5 space-y-3 self-start"
+          >
+            <h3 className="text-sm font-semibold text-charcoal">Send Memo</h3>
+            <select
+              value={newMemo.recipient_id}
+              onChange={(e) =>
+                setNewMemo({ ...newMemo, recipient_id: e.target.value })
+              }
+              className="w-full px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+            >
+              <option value="">All Staff</option>
+              {staff.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.full_name}
+                </option>
+              ))}
+            </select>
+            <input
+              required
+              placeholder="Memo Subject *"
+              value={newMemo.subject}
+              onChange={(e) =>
+                setNewMemo({ ...newMemo, subject: e.target.value })
+              }
+              className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
+            />
+            <textarea
+              required
+              rows={4}
+              placeholder="Memo body..."
+              value={newMemo.body}
+              onChange={(e) => setNewMemo({ ...newMemo, body: e.target.value })}
+              className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
+            />
+            <button
+              type="submit"
+              className="w-full py-2.5 text-sm font-medium bg-charcoal text-white rounded-lg"
+            >
+              Send Memo
+            </button>
+          </form>
+
+          <div className="lg:col-span-8 bg-canvas rounded-xl border border-border-light divide-y divide-border-faint">
+            {memos.length === 0 ? (
+              <p className="p-8 text-center text-sm text-charcoal-muted">
+                No memos yet.
+              </p>
+            ) : (
+              memos.map((m) => (
+                <div key={m.id} className="p-5">
+                  <div className="flex items-center justify-between">
+                    <p className="text-sm font-semibold text-charcoal">
+                      {m.subject}
+                    </p>
+                    <span className="text-[11px] text-charcoal-faint">
+                      {fmtDateTime(m.created_at)}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-purple-brand mt-0.5">
+                    From {m.sender_name} → {m.recipient_name}
+                  </p>
+                  <p className="text-xs text-charcoal-muted mt-2 leading-relaxed">
+                    {m.body}
+                  </p>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,37 +1,65 @@
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1";
+export const API_BASE_URL =
+  process.env.NEXT_PUBLIC_API_URL || "/api/v1";
+
+export const BACKEND_ORIGIN = API_BASE_URL.startsWith("http")
+  ? API_BASE_URL.replace(/\/api\/v1\/?$/, "")
+  : "";
+
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
 
 /**
- * A wrapper around the native fetch API designed to handle our
- * HTTP-only cookie JWT authentication automatically.
+ * Wrapper around native fetch with HTTP-only cookie JWT auth and FormData support.
  */
 export async function apiFetch(endpoint: string, options: RequestInit = {}) {
-  // Always include credentials (cookies) in the request
-  const fetchOptions: RequestInit = {
-    ...options,
-    credentials: "include", // Critical for HTTP-only cookies
-    headers: {
-      "Content-Type": "application/json",
-      ...options.headers,
-    },
-  };
+  const isFormData =
+    typeof FormData !== "undefined" && options.body instanceof FormData;
 
-  const response = await fetch(`${API_BASE_URL}${endpoint}`, fetchOptions);
+  const headers: Record<string, string> = isFormData
+    ? { ...(options.headers as Record<string, string>) }
+    : {
+        "Content-Type": "application/json",
+        ...(options.headers as Record<string, string>),
+      };
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${endpoint}`, {
+      ...options,
+      credentials: "include",
+      headers,
+    });
+  } catch {
+    throw new ApiError(
+      "Cannot reach the backend API server. Make sure FastAPI (uvicorn) is running on port 8000.",
+      0
+    );
+  }
 
   if (!response.ok) {
-    // Attempt to extract the detail error message from FastAPI
     let errorMessage = "An error occurred";
     try {
       const errorData = await response.json();
-      errorMessage = errorData.detail || errorMessage;
-    } catch (e) {
-      errorMessage = response.statusText;
+      if (typeof errorData.detail === "string") {
+        errorMessage = errorData.detail;
+      } else if (Array.isArray(errorData.detail)) {
+        errorMessage = errorData.detail
+          .map((d: { msg?: string }) => d.msg)
+          .join(", ");
+      }
+    } catch {
+      errorMessage = response.statusText || errorMessage;
     }
-    throw new Error(errorMessage);
+    throw new ApiError(errorMessage, response.status);
   }
 
-  // Not all responses will have JSON (e.g., logout could be 204 No Content)
   if (response.status !== 204) {
-      return await response.json();
+    return await response.json();
   }
   return null;
 }

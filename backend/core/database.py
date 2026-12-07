@@ -1,13 +1,17 @@
 import os
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 from sqlalchemy.orm import declarative_base
+from dotenv import load_dotenv
 
-# We need asyncpg driver for async SQLAlchemy
-# e.g., postgresql+asyncpg://user:password@host/dbname
-DATABASE_URL = os.getenv(
-    "DATABASE_URL",
-    "postgresql+asyncpg://user:password@localhost/derealityspec"
-)
+# 1. YOU MUST CALL THIS FUNCTION to actually read the .env file
+load_dotenv()
+
+# 2. Now Python can find the variable
+DATABASE_URL = os.getenv("DATABASE_URL")
+
+# 3. Add a quick check so it doesn't crash cryptically if the .env file goes missing
+if DATABASE_URL is None:
+    raise ValueError("DATABASE_URL is missing. Make sure your .env file exists and has the correct variable.")
 
 # Async engine
 engine = create_async_engine(

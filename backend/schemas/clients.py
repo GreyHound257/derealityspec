@@ -1,0 +1,107 @@
+from pydantic import BaseModel, ConfigDict, EmailStr
+from typing import Optional, List
+from uuid import UUID
+from datetime import datetime
+from models.all import ClientStatus
+
+
+class ClientCreate(BaseModel):
+    full_name: str
+    email: EmailStr
+    phone: Optional[str] = None
+    address: Optional[str] = None
+    permanent_address: Optional[str] = None
+    office_address: Optional[str] = None
+    marital_status: Optional[str] = None
+    occupation: Optional[str] = None
+    next_of_kin_name: Optional[str] = None
+    next_of_kin_phone: Optional[str] = None
+    next_of_kin_address: Optional[str] = None
+    dob: Optional[str] = None
+    referred_by_id: Optional[UUID] = None
+    estate_id: Optional[UUID] = None
+
+
+class ClientUpdate(BaseModel):
+    full_name: Optional[str] = None
+    phone: Optional[str] = None
+    address: Optional[str] = None
+    permanent_address: Optional[str] = None
+    office_address: Optional[str] = None
+    marital_status: Optional[str] = None
+    occupation: Optional[str] = None
+    next_of_kin_name: Optional[str] = None
+    next_of_kin_phone: Optional[str] = None
+    next_of_kin_address: Optional[str] = None
+    dob: Optional[str] = None
+    estate_id: Optional[UUID] = None
+
+
+class ClientStatusUpdate(BaseModel):
+    status: ClientStatus
+
+
+class ClientResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    full_name: str
+    email: str
+    phone: Optional[str] = None
+    address: Optional[str] = None
+    permanent_address: Optional[str] = None
+    office_address: Optional[str] = None
+    marital_status: Optional[str] = None
+    occupation: Optional[str] = None
+    next_of_kin_name: Optional[str] = None
+    next_of_kin_phone: Optional[str] = None
+    next_of_kin_address: Optional[str] = None
+    dob: Optional[str] = None
+    referred_by_id: Optional[UUID] = None
+    referred_by_name: Optional[str] = None
+    estate_id: Optional[UUID] = None
+    estate_name: Optional[str] = None
+    status: ClientStatus
+    created_at: datetime
+
+
+class InstallmentInput(BaseModel):
+    due_date: str
+    percentage: float
+    amount_due: float
+
+
+class ClientPurchaseCreate(BaseModel):
+    plot_id: UUID
+    discount: float = 0.0
+    interest: float = 0.0
+    markup: float = 0.0
+    initial_payment: float = 0.0
+    payment_method: str = "Bank Transfer"
+    bank_description: Optional[str] = None
+    payment_date: Optional[str] = None
+    installments: List[InstallmentInput] = []
+
+
+class ServicePaymentCreate(BaseModel):
+    estate_id: Optional[UUID] = None
+    plot_id: Optional[UUID] = None
+    service_type: str
+    amount: float
+    payment_method: str = "Bank Transfer"
+    notes: Optional[str] = None
+
+
+class ServicePaymentResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    client_id: UUID
+    estate_id: Optional[UUID] = None
+    plot_id: Optional[UUID] = None
+    service_type: str
+    amount: float
+    payment_method: str
+    notes: Optional[str] = None
+    status: str
+    created_at: datetime
