@@ -11,6 +11,7 @@ import {
   Check,
   AlertCircle,
   Pencil,
+  Loader2,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { fmtNgn } from "@/lib/format";
@@ -100,6 +101,7 @@ export default function PlotTracker() {
   const [saving, setSaving] = useState(false);
   const [assignClientId, setAssignClientId] = useState("");
   const [feedback, setFeedback] = useState("");
+  const [loadingPlots, setLoadingPlots] = useState(true);
   const [editingDetails, setEditingDetails] = useState(false);
   const [plotForm, setPlotForm] = useState({
     plot_number: "",
@@ -164,6 +166,7 @@ export default function PlotTracker() {
   };
 
   useEffect(() => {
+    setLoadingPlots(true);
     Promise.all([apiFetch("/estates/"), apiFetch("/clients/")])
       .then(([estList, cliList]) => {
         setEstates(estList || []);
@@ -171,35 +174,38 @@ export default function PlotTracker() {
         const initial =
           selectedEstateId || (estList?.[0]?.id ? estList[0].id : "");
         setActiveEstateId(initial);
+        if (!initial) setLoadingPlots(false);
       })
-      .catch(() => {});
+      .catch(() => setLoadingPlots(false));
   }, [selectedEstateId]);
 
   useEffect(() => {
     if (!activeEstateId) return;
     setSelectedPlot(null);
+    setLoadingPlots(true);
     apiFetch(`/estates/${activeEstateId}/plots`)
       .then((data: PlotItem[]) => setPlots(data || []))
-      .catch(() => setPlots([]));
+      .catch(() => setPlots([]))
+      .finally(() => setLoadingPlots(false));
   }, [activeEstateId]);
 
   const activeEstate = estates.find((e) => e.id === activeEstateId) || null;
   const hasPlotsLoaded = plots.length > 0;
 
-  // Inject raw SVG into host DOM only when estate SVG changes (never on hover/selection re-renders)
+  // Inject raw SVG into host DOM only when estate SVG changes or finishes mounting (never on hover/selection)
   useEffect(() => {
     const container = svgHostRef.current;
-    if (!container) return;
+    if (!container || loadingPlots) return;
     if (!activeEstate?.svg_master_plan || !hasPlotsLoaded) {
       container.innerHTML = "";
       return;
     }
     container.innerHTML = activeEstate.svg_master_plan;
-  }, [activeEstate?.id, activeEstate?.svg_master_plan, hasPlotsLoaded]);
+  }, [activeEstate?.id, activeEstate?.svg_master_plan, hasPlotsLoaded, loadingPlots]);
 
   // Bind dynamic colors, labels, and click/hover handlers when estate has a custom SVG master plan
   useEffect(() => {
-    if (!activeEstate?.svg_master_plan || !hasPlotsLoaded || !svgHostRef.current) return;
+    if (loadingPlots || !activeEstate?.svg_master_plan || !hasPlotsLoaded || !svgHostRef.current) return;
     const container = svgHostRef.current;
     const rootSvg = container.querySelector("svg") as SVGSVGElement | null;
     if (rootSvg) {
@@ -282,7 +288,7 @@ export default function PlotTracker() {
         }
       }
     });
-  }, [activeEstate, plots, selectedPlot, filter, searchQuery]);
+  }, [activeEstate, plots, selectedPlot, filter, searchQuery, loadingPlots]);
 
   const filteredPlots = plots.filter((p) => {
     if (filter !== "all" && p.status !== filter) return false;
@@ -475,7 +481,12 @@ export default function PlotTracker() {
           </div>
 
           <div className="p-5 overflow-auto max-h-[620px] bg-canvas-subtle/40">
-            {plots.length === 0 ? (
+            {loadingPlots ? (
+              <div className="py-20 flex flex-col items-center justify-center gap-2 text-charcoal-muted">
+                <Loader2 size={24} className="animate-spin text-purple-brand" />
+                <span className="text-xs font-medium">Loading estate plots &amp; map...</span>
+              </div>
+            ) : plots.length === 0 ? (
               <div className="py-16 text-center text-sm text-charcoal-muted">
                 No plots found in this estate. Add or bulk-generate plots in Estates Setup.
               </div>

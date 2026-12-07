@@ -1,3 +1,5 @@
+import { beginLoading, endLoading } from "./loading";
+
 export const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL || "/api/v1";
 
@@ -28,6 +30,7 @@ export async function apiFetch(endpoint: string, options: RequestInit = {}) {
       };
 
   let response: Response;
+  beginLoading();
   try {
     response = await fetch(`${API_BASE_URL}${endpoint}`, {
       ...options,
@@ -39,6 +42,8 @@ export async function apiFetch(endpoint: string, options: RequestInit = {}) {
       "Cannot reach the backend API server. Make sure FastAPI (uvicorn) is running on port 8000.",
       0
     );
+  } finally {
+    endLoading();
   }
 
   if (!response.ok) {

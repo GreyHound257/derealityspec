@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { DM_Serif_Display, Outfit } from "next/font/google";
 import "./globals.css";
+import GlobalLoadingBar from "@/components/GlobalLoadingBar";
 
 const dmSerif = DM_Serif_Display({
   weight: "400",
@@ -41,7 +42,10 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en" className={`${dmSerif.variable} ${outfit.variable}`}>
-      <body>{children}</body>
+      <body>
+        <GlobalLoadingBar />
+        {children}
+      </body>
     </html>
   );
 }

@@ -15,9 +15,11 @@ import {
   Search,
   AlertCircle,
   Home,
+  Loader2,
 } from "lucide-react";
 import { PortalView, usePortalContext } from "@/app/(portal)/context";
 import { apiFetch } from "@/lib/api";
+import { subscribeLoading } from "@/lib/loading";
 
 const viewLabels: Record<PortalView, string> = {
   dashboard: "Dashboard",
@@ -57,8 +59,13 @@ export default function TopBar({ activeView, onMenuToggle }: TopBarProps) {
   const [avatarOpen, setAvatarOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
+  const [syncing, setSyncing] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const notifRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    return subscribeLoading((count) => setSyncing(count > 0));
+  }, []);
 
   useEffect(() => {
     apiFetch("/stats/")
@@ -144,8 +151,14 @@ export default function TopBar({ activeView, onMenuToggle }: TopBarProps) {
         </div>
       </div>
 
-      {/* Right: Homepage link, Notifications & Profile */}
+      {/* Right: Sync indicator, Homepage link, Notifications & Profile */}
       <div className="flex items-center gap-2 flex-shrink-0">
+        {syncing && (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-purple-soft text-purple-brand text-[11px] font-medium">
+            <Loader2 size={12} className="animate-spin" />
+            <span className="hidden sm:inline">Syncing...</span>
+          </span>
+        )}
         <Link
           href="/"
           className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-border-light rounded-lg text-charcoal-muted hover:text-charcoal hover:bg-canvas-subtle transition-colors"
