@@ -32,7 +32,38 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title=PROJECT_NAME, description="Enterprise REMS & CMS API", lifespan=lifespan)
+from starlette.routing import Match
+
+app = FastAPI(title=PROJECT_NAME, description="Enterprise REMS & CMS API", lifespan=lifespan, redirect_slashes=False)
+
+
+class NormalizeTrailingSlashMiddleware:
+    """Resolve trailing-slash mismatches internally so FastAPI never emits 307 redirects
+    that leak http://127.0.0.1:8000 URLs through the Next.js proxy and drop session cookies."""
+
+    def __init__(self, asgi_app, fastapi_app: FastAPI):
+        self.asgi_app = asgi_app
+        self.fastapi_app = fastapi_app
+
+    def _has_full_match(self, scope) -> bool:
+        for route in self.fastapi_app.routes:
+            match, _ = route.matches(scope)
+            if match == Match.FULL:
+                return True
+        return False
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            path = scope.get("path", "")
+            if path and not self._has_full_match(scope):
+                alt_path = path.rstrip("/") if (path.endswith("/") and len(path) > 1) else (path + "/" if not path.endswith("/") else None)
+                if alt_path:
+                    alt_scope = {**scope, "path": alt_path}
+                    if self._has_full_match(alt_scope):
+                        scope["path"] = alt_path
+                        scope["raw_path"] = alt_path.encode("utf-8")
+        await self.asgi_app(scope, receive, send)
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -41,6 +72,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(NormalizeTrailingSlashMiddleware, fastapi_app=app)
 
 app.mount("/uploads", StaticFiles(directory=str(UPLOAD_DIR)), name="uploads")
 
