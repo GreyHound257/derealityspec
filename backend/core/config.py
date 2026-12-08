@@ -2,7 +2,7 @@ import os
 from pathlib import Path
 from dotenv import load_dotenv
 
-load_dotenv()
+load_dotenv(override=True)
 
 PROJECT_NAME = "De Reality Spec API"
 API_V1_STR = "/api/v1"

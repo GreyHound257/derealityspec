@@ -842,7 +842,7 @@ export default function EstatesManager() {
                         featureInput: "",
                       });
                     }}
-                    className="px-4 py-2 text-xs font-medium bg-charcoal text-white rounded-lg"
+                    className="px-4 py-2 text-xs font-medium bg-[#1E293B] hover:bg-[#334155] text-white rounded-lg transition-colors"
                   >
                     Add Feature
                   </button>
@@ -1090,7 +1090,7 @@ export default function EstatesManager() {
                               featureInput: "",
                             });
                           }}
-                          className="px-4 py-2 text-xs font-medium bg-charcoal text-white rounded-lg"
+                          className="px-4 py-2 text-xs font-medium bg-[#1E293B] hover:bg-[#334155] text-white rounded-lg transition-colors"
                         >
                           Add
                         </button>
@@ -1817,7 +1817,7 @@ export default function EstatesManager() {
                     <button
                       type="button"
                       onClick={() => setShowAddPlot(!showAddPlot)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-charcoal text-white rounded-lg"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#1E293B] hover:bg-[#334155] text-white rounded-lg transition-colors"
                     >
                       <Plus size={13} />
                       Add Single Plot

@@ -1103,7 +1103,7 @@ export default function StaffAndTasks({
             />
             <button
               type="submit"
-              className="w-full py-2.5 text-sm font-medium bg-charcoal text-white rounded-lg"
+              className="w-full py-2.5 text-sm font-medium bg-[#1E293B] hover:bg-[#334155] text-white rounded-lg transition-colors"
             >
               Send Memo
             </button>
