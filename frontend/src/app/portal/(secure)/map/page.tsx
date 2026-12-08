@@ -87,13 +87,13 @@ export default function MapPage() {
   return (
     <div>
       <div className="mb-6">
-        <h1 className="text-3xl font-bold font-serif text-slate-900">Interactive Map</h1>
-        <p className="text-slate-500 font-sans mt-1">Prototype Estate Master Plan</p>
+        <h1 className="text-3xl font-bold font-serif text-charcoal">Interactive Map</h1>
+        <p className="text-charcoal-muted font-sans mt-1">Prototype Estate Master Plan</p>
       </div>
 
-      <div className="relative border border-slate-200 rounded-xl bg-slate-50 overflow-hidden shadow-sm flex items-center justify-center p-8">
+      <div className="relative border border-border-light rounded-xl bg-canvas-subtle overflow-hidden shadow-sm flex items-center justify-center p-8">
         {loading ? (
-          <div className="py-24 text-slate-400">Loading master plan...</div>
+          <div className="py-24 text-charcoal-faint">Loading master plan...</div>
         ) : (
           <svg viewBox="0 0 1000 600" className="w-full h-auto max-w-4xl cursor-pointer drop-shadow-md">
             {/* Dummy Map Polygons */}
@@ -150,33 +150,33 @@ export default function MapPage() {
       {/* Modal */}
       {selectedPlot && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white rounded-xl shadow-xl w-full max-w-md p-6">
+          <div className="bg-canvas border border-border-light rounded-xl shadow-xl w-full max-w-md p-6">
             <div className="flex justify-between items-start mb-4">
-              <h2 className="text-2xl font-bold font-serif text-slate-900">
+              <h2 className="text-2xl font-bold font-serif text-charcoal">
                 Plot {selectedPlot.plot_number}
               </h2>
               <button
                 onClick={() => setSelectedPlot(null)}
-                className="text-slate-400 hover:text-slate-600"
+                className="text-charcoal-faint hover:text-charcoal"
               >
                 ✕
               </button>
             </div>
 
             <div className="space-y-3 font-sans text-sm mb-6">
-              <div className="flex justify-between border-b pb-2">
-                <span className="text-slate-500">Status</span>
-                <span className="font-semibold uppercase text-xs px-2 py-1 rounded bg-slate-100">
+              <div className="flex justify-between border-b border-border-faint pb-2">
+                <span className="text-charcoal-muted">Status</span>
+                <span className="font-semibold uppercase text-xs px-2 py-1 rounded bg-canvas-subtle text-charcoal">
                   {selectedPlot.status}
                 </span>
               </div>
-              <div className="flex justify-between border-b pb-2">
-                <span className="text-slate-500">Rate per SQM</span>
-                <span className="font-semibold">₦{selectedPlot.rate_per_sqm.toLocaleString()}</span>
+              <div className="flex justify-between border-b border-border-faint pb-2">
+                <span className="text-charcoal-muted">Rate per SQM</span>
+                <span className="font-semibold text-charcoal">₦{selectedPlot.rate_per_sqm.toLocaleString()}</span>
               </div>
               <div className="flex justify-between pb-2">
-                <span className="text-slate-500">Total Price</span>
-                <span className="font-bold text-lg text-slate-900">₦{selectedPlot.total_price.toLocaleString()}</span>
+                <span className="text-charcoal-muted">Total Price</span>
+                <span className="font-bold text-lg text-charcoal">₦{selectedPlot.total_price.toLocaleString()}</span>
               </div>
             </div>
 
@@ -191,7 +191,7 @@ export default function MapPage() {
               <button
                 disabled={updating || selectedPlot.status === 'available'}
                 onClick={() => updateStatus("available")}
-                className="flex-1 border border-slate-300 text-slate-700 hover:bg-slate-50 py-2 rounded-md font-medium transition-colors disabled:opacity-50"
+                className="flex-1 border border-border-light text-charcoal hover:bg-canvas-subtle py-2 rounded-md font-medium transition-colors disabled:opacity-50"
               >
                 Revoke Plot
               </button>

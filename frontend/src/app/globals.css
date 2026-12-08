@@ -18,8 +18,8 @@
 
   html.dark {
     color-scheme: dark;
-    --drs-canvas: 15 23 42;
-    --drs-canvas-subtle: 30 41 59;
+    --drs-canvas: 11 17 32;
+    --drs-canvas-subtle: 22 32 50;
     --drs-border-light: 51 65 85;
     --drs-border-faint: 30 41 59;
     --drs-charcoal: 241 245 249;

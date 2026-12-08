@@ -106,8 +106,8 @@ export default function GlobalLoadingBar() {
       )}
 
       {showPill && (
-        <div className="fixed bottom-4 right-4 z-[95] pointer-events-none flex items-center gap-2 px-3 py-1.5 rounded-full bg-charcoal text-white text-xs font-medium shadow-lg border border-white/10">
-          <Loader2 size={13} className="animate-spin text-purple-soft" />
+        <div className="fixed bottom-4 right-4 z-[95] pointer-events-none flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#111827] text-white text-xs font-medium shadow-lg border border-white/15">
+          <Loader2 size={13} className="animate-spin text-blue-400" />
           <span>{navigating ? "Loading page..." : "Loading..."}</span>
         </div>
       )}
