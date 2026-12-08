@@ -5,6 +5,7 @@ import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
 import { Menu, X, LogIn } from "lucide-react";
 import { useCms } from "./CmsProvider";
+import ThemeToggle from "@/components/ThemeToggle";
 
 const navLinks = [
   { label: "Estates", href: "/#estates" },
@@ -48,8 +49,9 @@ export default function Header() {
             ))}
           </nav>
 
-          {/* Portal Login & Register */}
-          <div className="flex items-center gap-3">
+          {/* Portal Login, Register & Theme Toggle */}
+          <div className="flex items-center gap-2.5">
+            <ThemeToggle />
             <Link
               href="/register"
               className="hidden sm:inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-purple-brand border border-purple-brand/30 hover:bg-purple-soft rounded-md transition-colors duration-200"
@@ -58,7 +60,7 @@ export default function Header() {
             </Link>
             <Link
               href="/portal"
-              className="hidden sm:inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-canvas bg-purple-brand hover:bg-purple-deep rounded-md transition-colors duration-200 shadow-sm"
+              className="hidden sm:inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-purple-brand hover:bg-purple-deep rounded-md transition-colors duration-200 shadow-sm"
             >
               <LogIn size={15} />
               Portal Login

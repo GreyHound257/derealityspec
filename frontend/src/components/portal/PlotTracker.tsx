@@ -275,7 +275,7 @@ export default function PlotTracker() {
               label.setAttribute("class", "drs-svg-label");
               label.style.fontSize = Math.max(8, Math.min(13, bbox.width / 5)) + "px";
               label.style.fontWeight = "600";
-              label.style.fill = "#111827";
+              label.style.fill = "rgb(var(--drs-charcoal))";
               label.style.pointerEvents = "none";
               label.style.userSelect = "none";
               label.style.opacity = highlighted ? "0.9" : "0.25";

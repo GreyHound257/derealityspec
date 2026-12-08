@@ -14,6 +14,8 @@ from core.config import (
 )
 
 DRIVE_SCOPES = ["https://www.googleapis.com/auth/drive"]
+_SHARED_DRIVE_CACHE: Dict[str, bool] = {}
+_SUBFOLDER_CACHE: Dict[Tuple[str, str], str] = {}
 
 
 def _has_oauth_creds() -> bool:
@@ -32,6 +34,20 @@ def is_gdrive_configured() -> bool:
         and os.path.exists(GOOGLE_DRIVE_SERVICE_ACCOUNT_FILE.strip())
     )
     return has_folder and (_has_oauth_creds() or has_sa)
+
+
+def get_gdrive_auth_mode() -> str:
+    """Return 'oauth', 'service_account', or 'none'."""
+    if not GOOGLE_DRIVE_FOLDER_ID.strip():
+        return "none"
+    if _has_oauth_creds():
+        return "oauth"
+    if GOOGLE_DRIVE_CREDENTIALS_JSON.strip() or (
+        bool(GOOGLE_DRIVE_SERVICE_ACCOUNT_FILE.strip())
+        and os.path.exists(GOOGLE_DRIVE_SERVICE_ACCOUNT_FILE.strip())
+    ):
+        return "service_account"
+    return "none"
 
 
 def _get_drive_service():
@@ -56,7 +72,46 @@ def _get_drive_service():
     return build("drive", "v3", credentials=creds, cache_discovery=False)
 
 
+def _is_folder_on_shared_drive(folder_id: str) -> bool:
+    """Return True if folder_id resides inside a Google Workspace Shared Drive (has driveId)."""
+    fid = folder_id.strip()
+    if fid in _SHARED_DRIVE_CACHE:
+        return _SHARED_DRIVE_CACHE[fid]
+    try:
+        meta = (
+            _get_drive_service()
+            .files()
+            .get(fileId=fid, fields="id, driveId", supportsAllDrives=True)
+            .execute()
+        )
+        is_shared = bool(meta.get("driveId"))
+    except Exception:
+        is_shared = False
+    _SHARED_DRIVE_CACHE[fid] = is_shared
+    return is_shared
+
+
+def is_gdrive_write_capable() -> Tuple[bool, Optional[str]]:
+    """Return (can_write, reason_if_not) for configured Google Drive target."""
+    if not is_gdrive_configured():
+        return False, "Google Drive credentials are not configured."
+    mode = get_gdrive_auth_mode()
+    if mode == "oauth":
+        return True, None
+    if mode == "service_account":
+        if _is_folder_on_shared_drive(GOOGLE_DRIVE_FOLDER_ID):
+            return True, None
+        return (
+            False,
+            "Google Drive Service Account has no storage quota on personal My Drive folders; saved locally instead. Use a Shared Drive or OAuth user credentials.",
+        )
+    return False, "Google Drive credentials are not configured."
+
+
 def _get_or_create_subfolder(service, parent_id: str, folder_name: str) -> str:
+    cache_key = (parent_id, folder_name)
+    if cache_key in _SUBFOLDER_CACHE:
+        return _SUBFOLDER_CACHE[cache_key]
     query = (
         f"name = '{folder_name}' and '{parent_id}' in parents "
         "and mimeType = 'application/vnd.google-apps.folder' and trashed = false"
@@ -74,6 +129,7 @@ def _get_or_create_subfolder(service, parent_id: str, folder_name: str) -> str:
     )
     files = res.get("files", [])
     if files:
+        _SUBFOLDER_CACHE[cache_key] = files[0]["id"]
         return files[0]["id"]
 
     created = (
@@ -89,6 +145,7 @@ def _get_or_create_subfolder(service, parent_id: str, folder_name: str) -> str:
         )
         .execute()
     )
+    _SUBFOLDER_CACHE[cache_key] = created["id"]
     return created["id"]
 
 
@@ -127,6 +184,9 @@ def try_upload_bytes_to_drive(
     """Best-effort Drive upload returning (metadata, error_message) so quota errors degrade gracefully."""
     if not is_gdrive_configured():
         return None, None
+    writable, reason = is_gdrive_write_capable()
+    if not writable:
+        return None, reason
     try:
         return upload_bytes_to_drive(content, filename, mime_type, subfolder=subfolder), None
     except HttpError as exc:
@@ -196,3 +256,78 @@ def list_drive_files(limit: int = 50) -> List[Dict[str, Any]]:
             f["folder"] = "root"
             items.append(f)
     return items
+
+
+def find_drive_file_by_name(filename: str, subfolder: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """Return Drive file metadata if a non-trashed file with this exact name exists in the target folder."""
+    if not is_gdrive_configured():
+        return None
+    service = _get_drive_service()
+    parent_id = GOOGLE_DRIVE_FOLDER_ID.strip()
+    if subfolder:
+        escaped_sub = subfolder.replace("'", "\\'")
+        sub_res = (
+            service.files()
+            .list(
+                q=(
+                    f"name = '{escaped_sub}' and '{parent_id}' in parents "
+                    "and mimeType = 'application/vnd.google-apps.folder' and trashed = false"
+                ),
+                fields="files(id)",
+                pageSize=1,
+                supportsAllDrives=True,
+                includeItemsFromAllDrives=True,
+            )
+            .execute()
+        )
+        sub_files = sub_res.get("files", [])
+        if not sub_files:
+            return None
+        parent_id = sub_files[0]["id"]
+
+    escaped_name = filename.replace("'", "\\'")
+    res = (
+        service.files()
+        .list(
+            q=f"name = '{escaped_name}' and '{parent_id}' in parents and trashed = false",
+            fields="files(id, name, mimeType, size, webViewLink, createdTime, modifiedTime)",
+            pageSize=1,
+            supportsAllDrives=True,
+            includeItemsFromAllDrives=True,
+        )
+        .execute()
+    )
+    files = res.get("files", [])
+    return files[0] if files else None
+
+
+def try_overwrite_drive_file(
+    file_id: str, content: bytes, mime_type: str
+) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """Update an existing Google Drive file's content in-place."""
+    if not is_gdrive_configured():
+        return None, None
+    try:
+        service = _get_drive_service()
+        media = MediaIoBaseUpload(io.BytesIO(content), mimetype=mime_type, resumable=False)
+        updated = (
+            service.files()
+            .update(
+                fileId=file_id,
+                media_body=media,
+                fields="id, name, mimeType, size, webViewLink, createdTime, modifiedTime",
+                supportsAllDrives=True,
+            )
+            .execute()
+        )
+        return updated, None
+    except HttpError as exc:
+        msg = str(exc)
+        if "storageQuotaExceeded" in msg:
+            return (
+                None,
+                "Google Drive Service Account has no storage quota on personal My Drive folders; saved locally instead. Use a Shared Drive or OAuth user credentials.",
+            )
+        return None, f"Google Drive update failed: {msg[:200]}"
+    except Exception as exc:
+        return None, f"Google Drive update failed: {str(exc)[:200]}"

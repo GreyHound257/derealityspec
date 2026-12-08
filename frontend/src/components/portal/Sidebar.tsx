@@ -175,7 +175,7 @@ export default function Sidebar({
   };
 
   const content = (
-    <div className="flex flex-col h-full w-64 bg-purple-deep text-white border-r border-white/10">
+    <div className="flex flex-col h-full w-64 bg-[#002244] text-white border-r border-white/10">
       {/* Brand header */}
       <div className="flex items-center justify-between px-4 h-16 border-b border-white/10 flex-shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">

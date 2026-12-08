@@ -3,12 +3,45 @@
 @tailwind utilities;
 
 @layer base {
+  :root {
+    --drs-canvas: 255 255 255;
+    --drs-canvas-subtle: 250 250 250;
+    --drs-border-light: 229 231 235;
+    --drs-border-faint: 243 244 246;
+    --drs-charcoal: 44 44 44;
+    --drs-charcoal-muted: 107 114 128;
+    --drs-charcoal-faint: 156 163 175;
+    --drs-purple-brand: 0 51 102;
+    --drs-purple-deep: 0 34 68;
+    --drs-purple-soft: 230 240 250;
+  }
+
+  html.dark {
+    color-scheme: dark;
+    --drs-canvas: 15 23 42;
+    --drs-canvas-subtle: 30 41 59;
+    --drs-border-light: 51 65 85;
+    --drs-border-faint: 30 41 59;
+    --drs-charcoal: 241 245 249;
+    --drs-charcoal-muted: 148 163 184;
+    --drs-charcoal-faint: 100 116 139;
+    --drs-purple-brand: 59 130 246;
+    --drs-purple-deep: 37 99 235;
+    --drs-purple-soft: 23 37 84;
+  }
+
   html {
     scroll-behavior: smooth;
   }
 
   body {
-    @apply font-body text-charcoal bg-canvas antialiased;
+    @apply font-body text-charcoal bg-canvas antialiased transition-colors duration-200;
+  }
+
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+  select,
+  textarea {
+    @apply bg-canvas text-charcoal;
   }
 }
 

@@ -1,6 +1,7 @@
 import type { Config } from "tailwindcss";
 
 const config: Config = {
+  darkMode: "class",
   content: [
     "./src/pages/**/*.{js,ts,jsx,tsx,mdx}",
     "./src/components/**/*.{js,ts,jsx,tsx,mdx}",
@@ -9,17 +10,17 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        canvas: "#FFFFFF",
-        "canvas-subtle": "#FAFAFA",
-        "border-light": "#E5E7EB",
-        "border-faint": "#F3F4F6",
-        charcoal: "#2c2c2c",
-        "charcoal-muted": "#6B7280",
-        "charcoal-faint": "#9CA3AF",
+        canvas: "rgb(var(--drs-canvas) / <alpha-value>)",
+        "canvas-subtle": "rgb(var(--drs-canvas-subtle) / <alpha-value>)",
+        "border-light": "rgb(var(--drs-border-light) / <alpha-value>)",
+        "border-faint": "rgb(var(--drs-border-faint) / <alpha-value>)",
+        charcoal: "rgb(var(--drs-charcoal) / <alpha-value>)",
+        "charcoal-muted": "rgb(var(--drs-charcoal-muted) / <alpha-value>)",
+        "charcoal-faint": "rgb(var(--drs-charcoal-faint) / <alpha-value>)",
         // Deep Blue & Red Corporate Theme
-        "purple-brand": "#003366",
-        "purple-deep": "#002244",
-        "purple-soft": "#E6F0FA",
+        "purple-brand": "rgb(var(--drs-purple-brand) / <alpha-value>)",
+        "purple-deep": "rgb(var(--drs-purple-deep) / <alpha-value>)",
+        "purple-soft": "rgb(var(--drs-purple-soft) / <alpha-value>)",
         "green-stat": "#16A34A",
         "amber-stat": "#D97706",
         "red-stat": "#CC0000",

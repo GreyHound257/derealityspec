@@ -20,6 +20,7 @@ import {
 import { PortalView, usePortalContext } from "@/app/(portal)/context";
 import { apiFetch } from "@/lib/api";
 import { subscribeLoading } from "@/lib/loading";
+import ThemeToggle from "@/components/ThemeToggle";
 
 const viewLabels: Record<PortalView, string> = {
   dashboard: "Dashboard",
@@ -159,6 +160,7 @@ export default function TopBar({ activeView, onMenuToggle }: TopBarProps) {
             <span className="hidden sm:inline">Syncing...</span>
           </span>
         )}
+        <ThemeToggle />
         <Link
           href="/"
           className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-border-light rounded-lg text-charcoal-muted hover:text-charcoal hover:bg-canvas-subtle transition-colors"

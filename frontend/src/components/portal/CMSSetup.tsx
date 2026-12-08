@@ -21,9 +21,29 @@ interface DriveFile {
   id: string;
   name: string;
   mimeType: string;
+  size?: string;
   folder?: string;
+  storage?: "google_drive" | "local";
   proxy_url: string;
   webViewLink?: string;
+  createdTime?: string;
+}
+
+interface ConflictPending {
+  file: File;
+  previewUrl: string | null;
+  location: "google_drive" | "local";
+  existing_file: {
+    id: string;
+    name: string;
+    size: number;
+    mimeType: string;
+    modifiedTime?: string;
+    view_url: string;
+    webViewLink?: string | null;
+  };
+  suggested_rename: string;
+  renameInput: string;
 }
 
 interface CmsPage {
@@ -42,10 +62,14 @@ export default function CMSSetup() {
   const [driveStatus, setDriveStatus] = useState<{
     mode: string;
     gdrive_configured: boolean;
+    auth_mode?: string;
     folder_id?: string | null;
+    note?: string | null;
   }>({ mode: "local", gdrive_configured: false });
   const [driveFiles, setDriveFiles] = useState<DriveFile[]>([]);
   const [uploadingDrive, setUploadingDrive] = useState(false);
+  const [conflictPending, setConflictPending] = useState<ConflictPending | null>(null);
+  const [storageWarning, setStorageWarning] = useState<string | null>(null);
   const [settings, setSettings] = useState({
     company_name: "De Reality Spec Ltd.",
     tagline: "Real Estate | Investment | Property Development",
@@ -75,7 +99,82 @@ export default function CMSSetup() {
 
   const notify = (type: "ok" | "err", text: string) => {
     setMsg({ type, text });
-    setTimeout(() => setMsg(null), 4000);
+    setTimeout(() => setMsg(null), 5000);
+  };
+
+  const executeStorageUpload = async (
+    file: File,
+    conflictAction: "ask" | "rename" | "overwrite",
+    customName?: string
+  ) => {
+    setUploadingDrive(true);
+    setStorageWarning(null);
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("subfolder", "documents");
+    fd.append("conflict_action", conflictAction);
+    if (customName?.trim()) {
+      fd.append("custom_name", customName.trim());
+    }
+    try {
+      const res = await apiFetch("/storage/drive/upload", {
+        method: "POST",
+        body: fd,
+      });
+      if (conflictPending?.previewUrl) {
+        URL.revokeObjectURL(conflictPending.previewUrl);
+      }
+      setConflictPending(null);
+      if (res?.warning) {
+        setStorageWarning(res.warning);
+        notify(
+          "ok",
+          `Saved "${res.filename}" locally (fallback — Google Drive quota restriction).`
+        );
+      } else {
+        notify(
+          "ok",
+          `Uploaded "${res?.filename || file.name}" to ${
+            res?.storage === "google_drive" ? "Google Drive" : "Local Storage"
+          }`
+        );
+      }
+      await loadAll();
+    } catch (err: unknown) {
+      notify("err", err instanceof Error ? err.message : "Upload failed");
+    } finally {
+      setUploadingDrive(false);
+    }
+  };
+
+  const handleStorageFileSelect = async (file: File) => {
+    setStorageWarning(null);
+    const fd = new FormData();
+    fd.append("filename", file.name);
+    fd.append("subfolder", "documents");
+    try {
+      const check = await apiFetch("/storage/check-conflict", {
+        method: "POST",
+        body: fd,
+      });
+      if (check?.exists && check?.existing_file) {
+        const isImg =
+          file.type.startsWith("image/") ||
+          /\.(png|jpg|jpeg|webp|svg|gif)$/i.test(file.name);
+        setConflictPending({
+          file,
+          previewUrl: isImg ? URL.createObjectURL(file) : null,
+          location: check.location,
+          existing_file: check.existing_file,
+          suggested_rename: check.suggested_rename,
+          renameInput: check.suggested_rename,
+        });
+        return;
+      }
+      await executeStorageUpload(file, "ask");
+    } catch (err: unknown) {
+      notify("err", err instanceof Error ? err.message : "Could not check file");
+    }
   };
 
   const loadAll = async () => {
@@ -483,26 +582,46 @@ export default function CMSSetup() {
             </span>
           </div>
 
+          {driveStatus.note && (
+            <div className="p-4 rounded-xl bg-amber-stat/10 border border-amber-stat/30 text-xs space-y-1.5 text-charcoal">
+              <p className="font-semibold text-amber-stat">
+                Google Drive Upload Note ({driveStatus.auth_mode === "service_account" ? "Service Account Mode" : ""})
+              </p>
+              <p className="text-charcoal-muted leading-relaxed">
+                {driveStatus.note}
+              </p>
+              <p className="text-charcoal-muted">
+                To upload directly into personal Google Drive, add{" "}
+                <code>GOOGLE_DRIVE_CLIENT_ID</code>,{" "}
+                <code>GOOGLE_DRIVE_CLIENT_SECRET</code>, and{" "}
+                <code>GOOGLE_DRIVE_REFRESH_TOKEN</code> to <code>backend/.env</code> (or use a Workspace Shared Drive ID). Meanwhile, uploads safely save to local storage below so nothing is lost.
+              </p>
+            </div>
+          )}
+
+          {storageWarning && (
+            <div className="p-3.5 rounded-xl bg-amber-stat/10 border border-amber-stat/30 text-xs text-amber-stat">
+              <strong>Saved Locally Instead of Google Drive:</strong> {storageWarning}
+            </div>
+          )}
+
           {!driveStatus.gdrive_configured && (
             <div className="p-4 rounded-xl bg-canvas-subtle border border-border-light text-xs space-y-1.5 text-charcoal-muted">
               <p className="font-semibold text-charcoal">
                 To activate direct Google Drive storage in <code>backend/.env</code>:
               </p>
               <p>
-                1. Create a Google Cloud Service Account with the <strong>Google Drive API</strong> enabled and download its JSON key file.
+                1. For personal My Drive: add OAuth credentials (<code>GOOGLE_DRIVE_CLIENT_ID</code>, <code>GOOGLE_DRIVE_CLIENT_SECRET</code>, <code>GOOGLE_DRIVE_REFRESH_TOKEN</code>) + <code>GOOGLE_DRIVE_FOLDER_ID</code>.
               </p>
               <p>
-                2. Share your target Google Drive folder with the service account&apos;s <code>client_email</code> as <strong>Editor</strong>.
-              </p>
-              <p>
-                3. Add <code>GOOGLE_DRIVE_FOLDER_ID=&lt;folder_id&gt;</code> and <code>GOOGLE_DRIVE_SERVICE_ACCOUNT_FILE=&lt;path_to_json&gt;</code> (or <code>GOOGLE_DRIVE_CREDENTIALS_JSON</code>) to <code>backend/.env</code> and restart FastAPI.
+                2. Or for Google Workspace Shared Drives: share the Shared Drive with a Service Account and set <code>GOOGLE_DRIVE_SERVICE_ACCOUNT_FILE</code> + <code>GOOGLE_DRIVE_FOLDER_ID</code>.
               </p>
             </div>
           )}
 
           <div className="flex items-center justify-between">
             <h4 className="text-sm font-semibold text-charcoal">
-              Drive Folder Contents ({driveFiles.length})
+              Stored Files — Google Drive &amp; Local ({driveFiles.length})
             </h4>
             <label className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium bg-purple-brand text-white rounded-lg cursor-pointer hover:bg-purple-deep">
               <Upload size={13} />
@@ -510,37 +629,166 @@ export default function CMSSetup() {
               <input
                 type="file"
                 className="hidden"
-                onChange={async (e) => {
+                onClick={(e) => {
+                  (e.target as HTMLInputElement).value = "";
+                }}
+                onChange={(e) => {
                   const f = e.target.files?.[0];
-                  if (!f) return;
-                  setUploadingDrive(true);
-                  const fd = new FormData();
-                  fd.append("file", f);
-                  try {
-                    await apiFetch("/storage/drive/upload", {
-                      method: "POST",
-                      body: fd,
-                    });
-                    notify("ok", `Uploaded "${f.name}"`);
-                    await loadAll();
-                  } catch (err: unknown) {
-                    notify(
-                      "err",
-                      err instanceof Error ? err.message : "Upload failed"
-                    );
-                  } finally {
-                    setUploadingDrive(false);
-                  }
+                  if (f) handleStorageFileSelect(f);
                 }}
               />
             </label>
           </div>
 
+          {/* Duplicate File Side-by-Side Comparison & Choice Modal */}
+          {conflictPending && (
+            <div className="p-5 rounded-xl border-2 border-amber-stat/40 bg-amber-stat/5 space-y-4">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <h4 className="text-sm font-semibold text-charcoal">
+                    File Already Exists — Compare Both Before Continuing
+                  </h4>
+                  <p className="text-xs text-charcoal-muted mt-0.5">
+                    A file named <strong>{conflictPending.existing_file.name}</strong> already exists in{" "}
+                    <strong>
+                      {conflictPending.location === "google_drive" ? "Google Drive" : "Local Storage"}
+                    </strong>
+                    . Renaming to keep both is safer so existing documents aren&apos;t misplaced.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (conflictPending.previewUrl) URL.revokeObjectURL(conflictPending.previewUrl);
+                    setConflictPending(null);
+                  }}
+                  className="text-xs text-charcoal-muted hover:text-charcoal"
+                >
+                  Cancel
+                </button>
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-4">
+                {/* Existing File Card */}
+                <div className="p-4 rounded-xl bg-canvas border border-border-light space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-charcoal-faint">
+                      Existing File
+                    </span>
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-purple-soft text-purple-brand font-medium">
+                      {conflictPending.location === "google_drive" ? "Google Drive" : "Local"}
+                    </span>
+                  </div>
+                  <p className="text-xs font-semibold text-charcoal break-all">
+                    {conflictPending.existing_file.name}
+                  </p>
+                  <p className="text-[11px] text-charcoal-muted">
+                    Size: {(conflictPending.existing_file.size / 1024).toFixed(1)} KB ·{" "}
+                    {conflictPending.existing_file.mimeType}
+                  </p>
+                  {conflictPending.existing_file.mimeType?.startsWith("image/") && (
+                    <div className="rounded-lg overflow-hidden border border-border-faint bg-canvas-subtle max-h-36 flex items-center justify-center p-1">
+                      <img
+                        src={conflictPending.existing_file.view_url}
+                        alt={conflictPending.existing_file.name}
+                        className="max-h-32 object-contain"
+                      />
+                    </div>
+                  )}
+                  <a
+                    href={conflictPending.existing_file.view_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-xs font-medium text-purple-brand hover:underline"
+                  >
+                    Open / View Existing File <ExternalLink size={12} />
+                  </a>
+                </div>
+
+                {/* New Incoming File Card */}
+                <div className="p-4 rounded-xl bg-canvas border border-border-light space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-charcoal-faint">
+                      New File You Selected
+                    </span>
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-green-stat/10 text-green-stat font-medium">
+                      New Upload
+                    </span>
+                  </div>
+                  <p className="text-xs font-semibold text-charcoal break-all">
+                    {conflictPending.file.name}
+                  </p>
+                  <p className="text-[11px] text-charcoal-muted">
+                    Size: {(conflictPending.file.size / 1024).toFixed(1)} KB ·{" "}
+                    {conflictPending.file.type || "Unknown type"}
+                  </p>
+                  {conflictPending.previewUrl && (
+                    <div className="rounded-lg overflow-hidden border border-border-faint bg-canvas-subtle max-h-36 flex items-center justify-center p-1">
+                      <img
+                        src={conflictPending.previewUrl}
+                        alt={conflictPending.file.name}
+                        className="max-h-32 object-contain"
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <label className="block text-[11px] font-medium text-charcoal">
+                  New filename (recommended — keeps both files safely):
+                </label>
+                <input
+                  value={conflictPending.renameInput}
+                  onChange={(e) =>
+                    setConflictPending({ ...conflictPending, renameInput: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-xs border border-border-light rounded-lg bg-canvas"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  disabled={uploadingDrive}
+                  onClick={() =>
+                    executeStorageUpload(
+                      conflictPending.file,
+                      "rename",
+                      conflictPending.renameInput
+                    )
+                  }
+                  className="px-4 py-2 text-xs font-medium bg-purple-brand hover:bg-purple-deep text-white rounded-lg disabled:opacity-50"
+                >
+                  Rename &amp; Keep Both (Safer)
+                </button>
+                <button
+                  type="button"
+                  disabled={uploadingDrive}
+                  onClick={() => executeStorageUpload(conflictPending.file, "overwrite")}
+                  className="px-4 py-2 text-xs font-medium bg-red-stat hover:opacity-90 text-white rounded-lg disabled:opacity-50"
+                >
+                  Overwrite Existing File
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (conflictPending.previewUrl) URL.revokeObjectURL(conflictPending.previewUrl);
+                    setConflictPending(null);
+                  }}
+                  className="px-4 py-2 text-xs font-medium border border-border-light rounded-lg bg-canvas"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
           {driveFiles.length === 0 ? (
             <p className="text-xs text-charcoal-muted py-6 text-center border border-dashed border-border-light rounded-xl">
               {driveStatus.gdrive_configured
-                ? "No files in your Google Drive folder yet."
-                : "Configure Google Drive credentials in backend/.env to browse & read Drive files here."}
+                ? "No files in your Google Drive or local uploads folders yet."
+                : "Configure Google Drive credentials in backend/.env or upload files locally here."}
             </p>
           ) : (
             <div className="divide-y divide-border-faint border border-border-faint rounded-xl overflow-hidden">
@@ -550,10 +798,21 @@ export default function CMSSetup() {
                   className="px-4 py-3 flex items-center justify-between gap-3 text-xs hover:bg-canvas-subtle"
                 >
                   <div className="min-w-0">
-                    <p className="font-medium text-charcoal truncate">
-                      {df.name}
-                    </p>
-                    <p className="text-charcoal-faint">
+                    <div className="flex items-center gap-2">
+                      <p className="font-medium text-charcoal truncate">
+                        {df.name}
+                      </p>
+                      <span
+                        className={`text-[10px] px-2 py-0.5 rounded-full font-medium flex-shrink-0 ${
+                          df.storage === "local"
+                            ? "bg-amber-stat/10 text-amber-stat"
+                            : "bg-green-stat/10 text-green-stat"
+                        }`}
+                      >
+                        {df.storage === "local" ? "Local" : "Google Drive"}
+                      </span>
+                    </div>
+                    <p className="text-charcoal-faint mt-0.5">
                       Folder: {df.folder || "root"} · {df.mimeType}
                     </p>
                   </div>
