@@ -15,34 +15,66 @@ export class ApiError extends Error {
   }
 }
 
+export interface ApiFetchOptions extends RequestInit {
+  timeoutMs?: number;
+}
+
 /**
- * Wrapper around native fetch with HTTP-only cookie JWT auth and FormData support.
+ * Wrapper around native fetch with HTTP-only cookie JWT auth, timeout guard, and FormData support.
  */
-export async function apiFetch(endpoint: string, options: RequestInit = {}) {
+export async function apiFetch(endpoint: string, options: ApiFetchOptions = {}) {
+  const { timeoutMs = 30000, ...fetchOptions } = options;
   const isFormData =
-    typeof FormData !== "undefined" && options.body instanceof FormData;
+    typeof FormData !== "undefined" && fetchOptions.body instanceof FormData;
 
   const headers: Record<string, string> = isFormData
-    ? { ...(options.headers as Record<string, string>) }
+    ? { ...(fetchOptions.headers as Record<string, string>) }
     : {
         "Content-Type": "application/json",
-        ...(options.headers as Record<string, string>),
+        ...(fetchOptions.headers as Record<string, string>),
       };
+
+  const controller = new AbortController();
+  const externalSignal = fetchOptions.signal;
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+  const timer =
+    timeoutMs > 0
+      ? setTimeout(() => controller.abort(), timeoutMs)
+      : null;
 
   let response: Response;
   beginLoading();
   try {
     response = await fetch(`${API_BASE_URL}${endpoint}`, {
-      ...options,
+      ...fetchOptions,
+      signal: controller.signal,
       credentials: "include",
       headers,
     });
-  } catch {
+  } catch (err: unknown) {
+    const isAbort = err instanceof Error && err.name === "AbortError";
+    if (isAbort && !externalSignal?.aborted) {
+      throw new ApiError(
+        "Request timed out waiting for the backend server. It may still be waking up — please retry.",
+        408
+      );
+    }
     throw new ApiError(
-      "Cannot reach the backend API server. Make sure FastAPI (uvicorn) is running on port 8000.",
+      "Cannot reach the backend API server. Verify your backend service is running and reachable.",
       0
     );
   } finally {
+    if (timer) clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener("abort", onExternalAbort);
+    }
     endLoading();
   }
 

@@ -1,8 +1,9 @@
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, EmailStr
 from typing import Optional
 from uuid import UUID
 from datetime import timedelta
+from urllib.parse import urlparse
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -43,8 +44,21 @@ class PublicClientRegisterRequest(BaseModel):
     payment_method: str = "Bank Transfer"
 
 
+def _cookie_security_params(request: Request) -> tuple[bool, str]:
+    """Choose secure/samesite cookie flags for local HTTP, same-origin HTTPS proxy, or cross-origin HTTPS."""
+    forwarded_proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+    is_https = forwarded_proto == "https" or request.url.scheme == "https"
+    origin = request.headers.get("origin") or ""
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").lower()
+    origin_host = (urlparse(origin).netloc or "").lower() if origin else ""
+    is_cross_origin = bool(origin_host and host and origin_host != host)
+    if is_https and is_cross_origin:
+        return True, "none"
+    return is_https, "lax"
+
+
 @router.post("/login")
-async def login(response: Response, login_data: LoginRequest, db: AsyncSession = Depends(get_db)):
+async def login(request: Request, response: Response, login_data: LoginRequest, db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(User).where(User.email == login_data.email))
     user = result.scalars().first()
 
@@ -60,6 +74,7 @@ async def login(response: Response, login_data: LoginRequest, db: AsyncSession =
         )
 
     access_token = create_access_token(data={"sub": str(user.id)})
+    cookie_secure, cookie_samesite = _cookie_security_params(request)
 
     response.set_cookie(
         key="access_token",
@@ -67,8 +82,8 @@ async def login(response: Response, login_data: LoginRequest, db: AsyncSession =
         httponly=True,
         max_age=60 * 24 * 7 * 60,
         expires=60 * 24 * 7 * 60,
-        samesite="lax",
-        secure=False,
+        samesite=cookie_samesite,
+        secure=cookie_secure,
     )
 
     await log_audit(db, user, "USER_LOGIN", "user", user.id, {"email": user.email})
@@ -78,8 +93,14 @@ async def login(response: Response, login_data: LoginRequest, db: AsyncSession =
 
 
 @router.post("/logout")
-async def logout(response: Response):
-    response.delete_cookie(key="access_token")
+async def logout(request: Request, response: Response):
+    cookie_secure, cookie_samesite = _cookie_security_params(request)
+    response.delete_cookie(
+        key="access_token",
+        httponly=True,
+        samesite=cookie_samesite,
+        secure=cookie_secure,
+    )
     return {"message": "Successfully logged out"}
 
 

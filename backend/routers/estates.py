@@ -1,10 +1,10 @@
 import re
 import xml.etree.ElementTree as ET
-from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Form
+from fastapi import APIRouter, Depends, HTTPException, Query, status, UploadFile, File, Form
 from sqlalchemy import delete, update as sql_update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import selectinload, defer
 from core.database import get_db
 from core.security import get_current_user
 from core.config import UPLOAD_DIR
@@ -144,17 +144,27 @@ async def list_public_estates(db: AsyncSession = Depends(get_db)):
 
 @router.get("/summary/sales")
 async def estates_sales_summary(
+    include_rows: bool = Query(True),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """Estate sales & receivables breakdown (matching the REMS sales summary table)."""
-    result = await db.execute(
-        select(Estate)
-        .options(
+    load_opts = [
+        defer(Estate.svg_master_plan),
+        defer(Estate.description),
+    ]
+    if include_rows:
+        load_opts.extend([
             selectinload(Estate.plots).selectinload(Plot.client),
             selectinload(Estate.plots).selectinload(Plot.prototype),
             selectinload(Estate.plots).selectinload(Plot.payments),
-        )
+        ])
+    else:
+        load_opts.append(selectinload(Estate.plots).selectinload(Plot.payments))
+
+    result = await db.execute(
+        select(Estate)
+        .options(*load_opts)
         .order_by(Estate.created_at.desc())
     )
     estates = result.scalars().all()
@@ -187,22 +197,23 @@ async def estates_sales_summary(
                 else:
                     recoverables_debts += net_sold
 
-            rows.append({
-                "sn": idx,
-                "plot_id": str(p.id),
-                "prototype": p.prototype.name if p.prototype else f"{int(p.size_sqm)} SQM Plot",
-                "nickname": p.prototype.nickname if p.prototype else "PLOT",
-                "plot_number": p.plot_number,
-                "price_tag": p.total_price,
-                "sold_to": p.client.full_name if p.client else "",
-                "discount": p.discount,
-                "interest": p.interest,
-                "markup": p.markup,
-                "sold_amount": net_sold if p.client_id else 0.0,
-                "amount_paid": paid,
-                "balance": balance,
-                "status": p.status.value,
-            })
+            if include_rows:
+                rows.append({
+                    "sn": idx,
+                    "plot_id": str(p.id),
+                    "prototype": p.prototype.name if p.prototype else f"{int(p.size_sqm)} SQM Plot",
+                    "nickname": p.prototype.nickname if p.prototype else "PLOT",
+                    "plot_number": p.plot_number,
+                    "price_tag": p.total_price,
+                    "sold_to": p.client.full_name if p.client else "",
+                    "discount": p.discount,
+                    "interest": p.interest,
+                    "markup": p.markup,
+                    "sold_amount": net_sold if p.client_id else 0.0,
+                    "amount_paid": paid,
+                    "balance": balance,
+                    "status": p.status.value,
+                })
 
         summary.append({
             "estate_id": str(e.id),

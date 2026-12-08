@@ -55,28 +55,37 @@ function getInitials(name: string): string {
 
 export default function TopBar({ activeView, onMenuToggle }: TopBarProps) {
   const router = useRouter();
-  const { currentUser, setActiveView, globalSearch, setGlobalSearch } =
-    usePortalContext();
+  const {
+    currentUser,
+    setActiveView,
+    globalSearch,
+    setGlobalSearch,
+    pendingPaymentsCount,
+    setPendingPaymentsCount,
+  } = usePortalContext();
   const [avatarOpen, setAvatarOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
-  const [pendingCount, setPendingCount] = useState(0);
   const [syncing, setSyncing] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const notifRef = useRef<HTMLDivElement>(null);
+
+  const pendingCount = pendingPaymentsCount ?? 0;
 
   useEffect(() => {
     return subscribeLoading((count) => setSyncing(count > 0));
   }, []);
 
   useEffect(() => {
+    // DashboardHome already fetches /stats/ and populates pendingPaymentsCount.
+    if (activeView === "dashboard") return;
     apiFetch("/stats/")
       .then((s) => {
         if (typeof s?.pending_payments === "number") {
-          setPendingCount(s.pending_payments);
+          setPendingPaymentsCount(s.pending_payments);
         }
       })
       .catch(() => {});
-  }, [activeView]);
+  }, [activeView, setPendingPaymentsCount]);
 
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {

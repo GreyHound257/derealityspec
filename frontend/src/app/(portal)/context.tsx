@@ -36,6 +36,8 @@ interface PortalContextType {
   setGlobalSearch: (s: string) => void;
   selectedEstateId: string | null;
   setSelectedEstateId: (id: string | null) => void;
+  pendingPaymentsCount: number | null;
+  setPendingPaymentsCount: (count: number | null) => void;
 }
 
 const PortalContext = createContext<PortalContextType | undefined>(undefined);
@@ -45,6 +47,7 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
   const [currentUser, setCurrentUser] = useState<PortalUser | null>(null);
   const [globalSearch, setGlobalSearch] = useState("");
   const [selectedEstateId, setSelectedEstateId] = useState<string | null>(null);
+  const [pendingPaymentsCount, setPendingPaymentsCount] = useState<number | null>(null);
 
   return (
     <PortalContext.Provider
@@ -57,6 +60,8 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
         setGlobalSearch,
         selectedEstateId,
         setSelectedEstateId,
+        pendingPaymentsCount,
+        setPendingPaymentsCount,
       }}
     >
       {children}

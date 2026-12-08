@@ -5,7 +5,6 @@ from typing import Optional, Tuple, List, Dict, Any
 from google.oauth2 import service_account
 from google.oauth2.credentials import Credentials as OAuthCredentials
 from googleapiclient.discovery import build
-from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaIoBaseUpload, MediaIoBaseDownload
 from core.config import (
     GOOGLE_DRIVE_FOLDER_ID,
@@ -18,11 +17,15 @@ _SHARED_DRIVE_CACHE: Dict[str, bool] = {}
 _SUBFOLDER_CACHE: Dict[Tuple[str, str], str] = {}
 
 
+def _clean_env(name: str) -> str:
+    return os.getenv(name, "").strip().strip('"').strip("'")
+
+
 def _has_oauth_creds() -> bool:
     return bool(
-        os.getenv("GOOGLE_DRIVE_CLIENT_ID", "").strip()
-        and os.getenv("GOOGLE_DRIVE_CLIENT_SECRET", "").strip()
-        and os.getenv("GOOGLE_DRIVE_REFRESH_TOKEN", "").strip()
+        _clean_env("GOOGLE_DRIVE_CLIENT_ID")
+        and _clean_env("GOOGLE_DRIVE_CLIENT_SECRET")
+        and _clean_env("GOOGLE_DRIVE_REFRESH_TOKEN")
     )
 
 
@@ -54,10 +57,10 @@ def _get_drive_service():
     if _has_oauth_creds():
         creds = OAuthCredentials(
             token=None,
-            refresh_token=os.getenv("GOOGLE_DRIVE_REFRESH_TOKEN", "").strip(),
+            refresh_token=_clean_env("GOOGLE_DRIVE_REFRESH_TOKEN"),
             token_uri="https://oauth2.googleapis.com/token",
-            client_id=os.getenv("GOOGLE_DRIVE_CLIENT_ID", "").strip(),
-            client_secret=os.getenv("GOOGLE_DRIVE_CLIENT_SECRET", "").strip(),
+            client_id=_clean_env("GOOGLE_DRIVE_CLIENT_ID"),
+            client_secret=_clean_env("GOOGLE_DRIVE_CLIENT_SECRET"),
             scopes=DRIVE_SCOPES,
         )
     elif GOOGLE_DRIVE_CREDENTIALS_JSON.strip():
@@ -175,13 +178,35 @@ def upload_bytes_to_drive(
     return created
 
 
+def _format_drive_error(action: str, exc: Exception) -> str:
+    msg = str(exc)
+    if "storageQuotaExceeded" in msg:
+        return (
+            "Google Drive Service Account has no storage quota on personal My Drive folders; "
+            "saved locally instead. Use a Shared Drive or OAuth user credentials."
+        )
+    if "unauthorized_client" in msg:
+        return (
+            "Google Drive OAuth error (unauthorized_client): GOOGLE_DRIVE_REFRESH_TOKEN does not match "
+            "GOOGLE_DRIVE_CLIENT_ID / GOOGLE_DRIVE_CLIENT_SECRET. Re-generate the refresh token in "
+            "OAuth Playground with 'Use your own OAuth credentials' checked using the exact same Client ID "
+            "& Secret configured on your backend, then redeploy."
+        )
+    if "invalid_grant" in msg:
+        return (
+            "Google Drive OAuth refresh token expired or revoked (invalid_grant). "
+            "Re-authorize in OAuth Playground and update GOOGLE_DRIVE_REFRESH_TOKEN."
+        )
+    return f"Google Drive {action} failed: {msg[:200]}"
+
+
 def try_upload_bytes_to_drive(
     content: bytes,
     filename: str,
     mime_type: str,
     subfolder: Optional[str] = None,
 ) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
-    """Best-effort Drive upload returning (metadata, error_message) so quota errors degrade gracefully."""
+    """Best-effort Drive upload returning (metadata, error_message) so quota/auth errors degrade gracefully."""
     if not is_gdrive_configured():
         return None, None
     writable, reason = is_gdrive_write_capable()
@@ -189,16 +214,8 @@ def try_upload_bytes_to_drive(
         return None, reason
     try:
         return upload_bytes_to_drive(content, filename, mime_type, subfolder=subfolder), None
-    except HttpError as exc:
-        msg = str(exc)
-        if "storageQuotaExceeded" in msg:
-            return (
-                None,
-                "Google Drive Service Account has no storage quota on personal My Drive folders; saved locally instead. Use a Shared Drive or OAuth user credentials.",
-            )
-        return None, f"Google Drive upload failed: {msg[:200]}"
     except Exception as exc:
-        return None, f"Google Drive upload failed: {str(exc)[:200]}"
+        return None, _format_drive_error("upload", exc)
 
 
 def read_bytes_from_drive(file_id: str) -> Tuple[bytes, str, str]:
@@ -321,13 +338,5 @@ def try_overwrite_drive_file(
             .execute()
         )
         return updated, None
-    except HttpError as exc:
-        msg = str(exc)
-        if "storageQuotaExceeded" in msg:
-            return (
-                None,
-                "Google Drive Service Account has no storage quota on personal My Drive folders; saved locally instead. Use a Shared Drive or OAuth user credentials.",
-            )
-        return None, f"Google Drive update failed: {msg[:200]}"
     except Exception as exc:
-        return None, f"Google Drive update failed: {str(exc)[:200]}"
+        return None, _format_drive_error("update", exc)

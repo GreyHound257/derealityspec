@@ -21,10 +21,16 @@ export default function GlobalLoadingBar() {
     return subscribeLoading((count) => setApiCount(count));
   }, []);
 
-  // End route navigation indicator when pathname updates
+  // End route navigation indicator when pathname updates (with 15s safety fallback)
   useEffect(() => {
     setNavigating(false);
   }, [pathname]);
+
+  useEffect(() => {
+    if (!navigating) return;
+    const guard = setTimeout(() => setNavigating(false), 15000);
+    return () => clearTimeout(guard);
+  }, [navigating]);
 
   // Trigger route indicator on internal link clicks
   useEffect(() => {

@@ -83,6 +83,8 @@ export default function DashboardHome({ onNavigate }: Props) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
+  const { setPendingPaymentsCount } = usePortalContext();
+
   const loadAll = async () => {
     setLoading(true);
     setError("");
@@ -91,9 +93,12 @@ export default function DashboardHome({ onNavigate }: Props) {
         apiFetch("/stats/"),
         apiFetch("/payments/?limit=6"),
         apiFetch("/audit/?limit=6"),
-        apiFetch("/estates/summary/sales"),
+        apiFetch("/estates/summary/sales?include_rows=false"),
       ]);
       setStats(s);
+      if (typeof s?.pending_payments === "number") {
+        setPendingPaymentsCount(s.pending_payments);
+      }
       setPayments(Array.isArray(p) ? p : []);
       setAuditLogs(Array.isArray(a) ? a : []);
       setEstateSummaries(Array.isArray(es) ? es : []);

@@ -5,6 +5,7 @@ import os
 from fastapi import Depends, HTTPException, status, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
+from sqlalchemy.orm import joinedload
 from core.database import get_db
 from models import User
 
@@ -38,7 +39,7 @@ def decode_access_token(token: str) -> dict | None:
         return None
 
 async def get_current_user(request: Request, db: AsyncSession = Depends(get_db)):
-    token = request.cookies.get("access_token")
+    token = request.cookies.get("access_token") or request.headers.get("authorization")
     if not token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -70,7 +71,7 @@ async def get_current_user(request: Request, db: AsyncSession = Depends(get_db))
             detail="Could not validate credentials",
         )
 
-    result = await db.execute(select(User).where(User.id == user_id))
+    result = await db.execute(select(User).options(joinedload(User.role)).where(User.id == user_id))
     user = result.scalars().first()
 
     if user is None:

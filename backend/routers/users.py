@@ -49,12 +49,8 @@ async def create_user(user: UserCreate, db: AsyncSession = Depends(get_db)):
 @router.get("/me", response_model=UserResponse)
 async def read_users_me(
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
 ):
-    result = await db.execute(
-        select(User).options(selectinload(User.role)).where(User.id == current_user.id)
-    )
-    user = result.scalars().first()
+    user = current_user
     return UserResponse(
         id=user.id,
         email=user.email,
