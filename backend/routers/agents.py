@@ -4,7 +4,7 @@ from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
 from sqlalchemy import func
 from core.database import get_db
-from core.security import get_current_user
+from core.security import get_current_user, require_permission
 from core.audit import log_audit
 from models.all import User, AgentPay, Client
 from schemas.agents import AgentResponse, CommissionResponse
@@ -163,7 +163,7 @@ async def get_agent_commission(
 async def settle_commission(
     commission_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission("can_settle_commissions", "approve_payments", "admin_manager", "director")),
 ):
     result = await db.execute(
         select(AgentPay).options(selectinload(AgentPay.agent)).where(AgentPay.id == commission_id)

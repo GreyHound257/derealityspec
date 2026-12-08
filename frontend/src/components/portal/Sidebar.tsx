@@ -22,13 +22,15 @@ import {
   Home,
   LogOut,
 } from "lucide-react";
-import type { PortalView } from "@/app/(portal)/context";
+import { usePortalContext, type PortalView } from "@/app/(portal)/context";
 import { apiFetch } from "@/lib/api";
+import { hasUserPermission } from "@/lib/rbac";
 
 interface NavItem {
   id: PortalView;
   label: string;
   icon: React.ElementType;
+  requiredPermissions?: string[];
 }
 
 interface NavSection {
@@ -68,12 +70,29 @@ const navSections: NavSection[] = [
     items: [
       { id: "crm", label: "CRM, Email & Letters", icon: FileText },
       { id: "tasks", label: "Tasks & Attendance", icon: ClipboardList },
-      { id: "audit", label: "Audit Log", icon: Shield },
+      {
+        id: "audit",
+        label: "Audit Log",
+        icon: Shield,
+        requiredPermissions: ["can_view_audit", "admin_manager", "director"],
+      },
     ],
   },
   {
     label: "Website",
-    items: [{ id: "cms", label: "Website Setup (CMS)", icon: Globe }],
+    items: [
+      {
+        id: "cms",
+        label: "Website Setup (CMS)",
+        icon: Globe,
+        requiredPermissions: [
+          "can_manage_cms",
+          "content_creator",
+          "admin_manager",
+          "director",
+        ],
+      },
+    ],
   },
 ];
 
@@ -163,6 +182,18 @@ export default function Sidebar({
   onCloseMobile,
 }: SidebarProps) {
   const router = useRouter();
+  const { currentUser } = usePortalContext();
+
+  const visibleSections = navSections
+    .map((sec) => ({
+      ...sec,
+      items: sec.items.filter(
+        (item) =>
+          !item.requiredPermissions ||
+          hasUserPermission(currentUser, ...item.requiredPermissions)
+      ),
+    }))
+    .filter((sec) => sec.items.length > 0);
 
   const handleSignOut = async () => {
     try {
@@ -206,7 +237,7 @@ export default function Sidebar({
 
       {/* Navigation */}
       <nav className="flex-1 py-4 px-3 overflow-y-auto scrollbar-thin">
-        {navSections.map((section) => (
+        {visibleSections.map((section) => (
           <SidebarSection
             key={section.label}
             section={section}

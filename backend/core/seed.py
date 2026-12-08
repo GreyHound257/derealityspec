@@ -41,6 +41,7 @@ ALL_PERMISSION_KEYS = [
     "can_manage_expenses",
     "can_settle_commissions",
     "can_export_reports",
+    "can_manage_accounts",
 ]
 
 PERMISSION_GROUPS = [
@@ -91,6 +92,7 @@ PERMISSION_GROUPS = [
         "label": "Staff, HR & Operations",
         "description": "Manage staff accounts, roles, attendance, task assignments, executive oversight, and audit logs.",
         "keys": [
+            "can_manage_accounts",
             "human_resources",
             "assign_task",
             "head_of_department",
@@ -114,18 +116,38 @@ PERMISSION_GROUPS = [
 
 async def run_seed(db: AsyncSession):
     """Idempotently seed baseline roles, CMS, CRM, letters, and starter estates if empty."""
-
-    # 1. Roles
-    role_count = (await db.execute(select(func.count(Role.id)))).scalar() or 0
-    super_admin_role = None
-    if role_count == 0:
-        super_admin_role = Role(
-            name="Super Admin",
-            permissions={k: True for k in ALL_PERMISSION_KEYS},
+    counts = (
+        await db.execute(
+            select(
+                select(func.count(Role.id)).scalar_subquery().label("roles"),
+                select(func.count(CmsSetting.id)).scalar_subquery().label("cms"),
+                select(func.count(CmsPage.id)).scalar_subquery().label("pages"),
+                select(func.count(CrmSetting.id)).scalar_subquery().label("crm"),
+                select(func.count(LetterTemplate.id)).scalar_subquery().label("letters"),
+                select(func.count(Estate.id)).scalar_subquery().label("estates"),
+                select(func.count(User.id)).where(User.role_id.is_(None)).scalar_subquery().label("unassigned_users"),
+            )
         )
-        accountant_role = Role(
-            name="Accountant",
-            permissions={
+    ).one()
+
+    dirty = False
+
+    # 1. Roles (seed baseline hierarchy including Super Admin, CEO / MD, and Executive Director)
+    existing_roles = (await db.execute(select(Role))).scalars().all()
+    role_by_name = {r.name: r for r in existing_roles}
+    super_admin_role = role_by_name.get("Super Admin")
+
+    exec_perms = {
+        **{k: True for k in ALL_PERMISSION_KEYS if k != "admin_manager"},
+        "admin_manager": False,
+    }
+    baseline_roles = [
+        ("Super Admin", {k: True for k in ALL_PERMISSION_KEYS}),
+        ("CEO / MD", dict(exec_perms)),
+        ("Executive Director (ED)", dict(exec_perms)),
+        (
+            "Accountant",
+            {
                 **{k: False for k in ALL_PERMISSION_KEYS},
                 "change_plot_price": True,
                 "payment_authorization": True,
@@ -135,40 +157,54 @@ async def run_seed(db: AsyncSession):
                 "edit_sales_date": True,
                 "can_export_reports": True,
             },
-        )
-        marketer_role = Role(
-            name="Marketer / Agent",
-            permissions={
+        ),
+        (
+            "Human Resources",
+            {
                 **{k: False for k in ALL_PERMISSION_KEYS},
-                "marketer": True,
-            },
-        )
-        hr_role = Role(
-            name="Human Resources",
-            permissions={
-                **{k: False for k in ALL_PERMISSION_KEYS},
+                "can_manage_accounts": True,
                 "human_resources": True,
                 "assign_task": True,
                 "messengers": True,
             },
-        )
-        db.add_all([super_admin_role, accountant_role, marketer_role, hr_role])
+        ),
+        (
+            "Marketer / Agent",
+            {
+                **{k: False for k in ALL_PERMISSION_KEYS},
+                "marketer": True,
+            },
+        ),
+    ]
+
+    if counts.roles == 0:
+        created = [Role(name=name, permissions=perms) for name, perms in baseline_roles]
+        db.add_all(created)
         await db.flush()
+        super_admin_role = created[0]
+        dirty = True
     else:
-        res = await db.execute(select(Role).where(Role.name == "Super Admin"))
-        super_admin_role = res.scalars().first()
+        for name in ("CEO / MD", "Executive Director (ED)"):
+            if name not in role_by_name:
+                r = Role(name=name, permissions=dict(exec_perms))
+                db.add(r)
+                dirty = True
+        if super_admin_role and not (super_admin_role.permissions or {}).get("can_manage_accounts"):
+            super_admin_role.permissions = {**(super_admin_role.permissions or {}), "can_manage_accounts": True}
+            dirty = True
 
     # Attach Super Admin role to existing users without a role
-    if super_admin_role:
+    if super_admin_role and counts.unassigned_users > 0:
         users_res = await db.execute(select(User).where(User.role_id.is_(None)))
         for u in users_res.scalars().all():
             u.role_id = super_admin_role.id
             if not u.identities:
                 u.identities = ["Staff", "Agent"]
+            dirty = True
 
     # 2. CMS Settings
-    cms_count = (await db.execute(select(func.count(CmsSetting.id)))).scalar() or 0
-    if cms_count == 0:
+    if counts.cms == 0:
+        dirty = True
         db.add(
             CmsSetting(
                 company_name="De Reality Spec Ltd.",
@@ -198,8 +234,8 @@ async def run_seed(db: AsyncSession):
         )
 
     # 3. Sample CMS Pages
-    pages_count = (await db.execute(select(func.count(CmsPage.id)))).scalar() or 0
-    if pages_count == 0:
+    if counts.pages == 0:
+        dirty = True
         db.add_all([
             CmsPage(
                 title="Site Inspection Booking",
@@ -218,8 +254,8 @@ async def run_seed(db: AsyncSession):
         ])
 
     # 4. CRM Settings
-    crm_count = (await db.execute(select(func.count(CrmSetting.id)))).scalar() or 0
-    if crm_count == 0:
+    if counts.crm == 0:
+        dirty = True
         db.add_all([
             CrmSetting(
                 key="debtors_automation",
@@ -244,8 +280,8 @@ async def run_seed(db: AsyncSession):
         ])
 
     # 5. Letter Templates
-    letter_count = (await db.execute(select(func.count(LetterTemplate.id)))).scalar() or 0
-    if letter_count == 0:
+    if counts.letters == 0:
+        dirty = True
         db.add_all([
             LetterTemplate(
                 name="Land Allocation Letter",
@@ -299,8 +335,8 @@ async def run_seed(db: AsyncSession):
         ])
 
     # 6. Starter Estates, Prototypes & Plots (only if zero estates exist)
-    estate_count = (await db.execute(select(func.count(Estate.id)))).scalar() or 0
-    if estate_count == 0:
+    if counts.estates == 0:
+        dirty = True
         rg = Estate(
             name="Royal Gardens Estate",
             location="Ibeju-Lekki, Lagos",
@@ -386,4 +422,5 @@ async def run_seed(db: AsyncSession):
                 )
             )
 
-    await db.commit()
+    if dirty:
+        await db.commit()

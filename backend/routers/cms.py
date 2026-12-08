@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from core.database import get_db
-from core.security import get_current_user
+from core.security import get_current_user, require_permission
 from core.audit import log_audit
 from models.all import CmsSetting, CmsPage, User
 from schemas.crm_cms import CmsSettingsUpdate, CmsPageCreate, CmsPageUpdate, CmsPageSubmission
@@ -58,7 +58,7 @@ async def get_cms_settings(
 async def update_cms_settings(
     payload: CmsSettingsUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission("can_manage_cms", "content_creator", "admin_manager", "director")),
 ):
     res = await db.execute(select(CmsSetting).limit(1))
     s = res.scalars().first()
@@ -86,7 +86,7 @@ async def list_cms_pages(
 async def create_cms_page(
     payload: CmsPageCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission("can_manage_cms", "content_creator", "admin_manager", "director")),
 ):
     existing = await db.execute(select(CmsPage).where(CmsPage.slug == payload.slug))
     if existing.scalars().first():
@@ -105,7 +105,7 @@ async def update_cms_page(
     page_id: UUID,
     payload: CmsPageUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission("can_manage_cms", "content_creator", "admin_manager", "director")),
 ):
     res = await db.execute(select(CmsPage).where(CmsPage.id == page_id))
     page = res.scalars().first()
@@ -123,7 +123,7 @@ async def update_cms_page(
 async def delete_cms_page(
     page_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission("can_manage_cms", "content_creator", "admin_manager", "director")),
 ):
     res = await db.execute(select(CmsPage).where(CmsPage.id == page_id))
     page = res.scalars().first()

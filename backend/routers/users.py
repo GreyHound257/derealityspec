@@ -3,7 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
 from core.database import get_db
-from core.security import get_password_hash, get_current_user
+from core.security import get_password_hash, get_current_user, assert_can_manage_account
 from models.all import User, Role
 from schemas.users import UserCreate, UserResponse
 
@@ -11,7 +11,18 @@ router = APIRouter()
 
 
 @router.post("/", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
-async def create_user(user: UserCreate, db: AsyncSession = Depends(get_db)):
+async def create_user(
+    user: UserCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    target_role = None
+    if user.role_id:
+        role_res = await db.execute(select(Role).where(Role.id == user.role_id))
+        target_role = role_res.scalars().first()
+        if not target_role:
+            raise HTTPException(status_code=404, detail="Role not found")
+    assert_can_manage_account(current_user, new_role=target_role)
     result = await db.execute(select(User).where(User.email == user.email))
     if result.scalars().first():
         raise HTTPException(status_code=400, detail="Email already registered")

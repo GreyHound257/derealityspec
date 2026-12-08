@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from core.database import get_db
-from core.security import get_current_user
+from core.security import get_current_user, require_permission, get_role_rank, get_user_permissions
 from core.audit import log_audit
 from core.seed import ALL_PERMISSION_KEYS, PERMISSION_GROUPS
 from models.all import Role, User
@@ -52,13 +52,21 @@ async def list_roles(
 async def create_role(
     role: RoleCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission("admin_manager", "director", "can_manage_accounts")),
 ):
     existing = await db.execute(select(Role).where(Role.name == role.name))
     if existing.scalars().first():
         raise HTTPException(status_code=400, detail="Role name already exists")
 
     normalized = _normalize_permissions(role.permissions)
+    actor_rank = get_role_rank(
+        current_user.role.name if current_user.role else None,
+        get_user_permissions(current_user),
+    )
+    new_rank = get_role_rank(role.name, normalized)
+    if new_rank >= 100 and actor_rank < 100:
+        raise HTTPException(status_code=403, detail="Only a Super Admin can create a full-control Super Admin role.")
+
     new_role = Role(name=role.name, permissions=normalized)
     db.add(new_role)
     await db.flush()
@@ -73,17 +81,30 @@ async def update_role(
     role_id: UUID,
     update: RoleUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission("admin_manager", "director", "can_manage_accounts")),
 ):
     result = await db.execute(select(Role).where(Role.id == role_id))
     role = result.scalars().first()
     if not role:
         raise HTTPException(status_code=404, detail="Role not found")
 
+    actor_rank = get_role_rank(
+        current_user.role.name if current_user.role else None,
+        get_user_permissions(current_user),
+    )
+    target_rank = get_role_rank(role.name, role.permissions)
+    if target_rank >= 100 and actor_rank < 100:
+        raise HTTPException(status_code=403, detail="Only a Super Admin can modify the Super Admin role.")
+    if target_rank > actor_rank:
+        raise HTTPException(status_code=403, detail="You cannot modify a role ranked higher than your own.")
+
     if update.name is not None:
         role.name = update.name
     if update.permissions is not None:
-        role.permissions = _normalize_permissions(update.permissions, role.permissions)
+        normalized = _normalize_permissions(update.permissions, role.permissions)
+        if get_role_rank(role.name, normalized) >= 100 and actor_rank < 100:
+            raise HTTPException(status_code=403, detail="Only a Super Admin can grant Admin Manager (full control).")
+        role.permissions = normalized
 
     await log_audit(db, current_user, "ROLE_UPDATED", "role", role.id, {"name": role.name})
     await db.commit()

@@ -1,3 +1,4 @@
+import asyncio
 import os
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
@@ -28,8 +29,11 @@ from routers import (
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    async with AsyncSessionLocal() as db:
-        await run_seed(db)
+    try:
+        async with AsyncSessionLocal() as db:
+            await asyncio.wait_for(run_seed(db), timeout=25.0)
+    except Exception as exc:
+        print(f"[STARTUP WARN] run_seed did not complete during boot: {exc}")
     yield
 
 
@@ -105,3 +109,10 @@ app.include_router(storage.router, prefix=API_V1_STR + "/storage", tags=["storag
 @app.get("/")
 def read_root():
     return {"message": "Welcome to De Reality Spec API", "status": "ok"}
+
+
+@app.get("/health")
+@app.get("/healthz")
+@app.get(API_V1_STR + "/health")
+def healthcheck():
+    return {"status": "ok"}

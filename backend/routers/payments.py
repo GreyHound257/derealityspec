@@ -3,7 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
 from core.database import get_db
-from core.security import get_current_user
+from core.security import get_current_user, require_permission
 from core.config import UPLOAD_DIR
 from core.gdrive import try_upload_bytes_to_drive
 from core.audit import log_audit
@@ -195,7 +195,7 @@ async def approve_payment(
     payment_id: UUID,
     approve: PaymentApprove,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission("approve_payments", "payment_authorization", "admin_manager", "director")),
 ):
     """Approve a payment: updates plot status, verifies client, and logs agent commission."""
     result = await db.execute(
@@ -268,7 +268,7 @@ async def approve_payment(
 async def reject_payment(
     payment_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission("approve_payments", "payment_authorization", "admin_manager", "director")),
 ):
     result = await db.execute(
         select(Payment)
@@ -339,7 +339,7 @@ async def list_expenses(
 async def create_expense(
     payload: OfficeExpenseCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission("can_manage_expenses", "approve_payments", "admin_manager", "director")),
 ):
     exp = OfficeExpense(**payload.model_dump(), approved_by_id=current_user.id)
     db.add(exp)

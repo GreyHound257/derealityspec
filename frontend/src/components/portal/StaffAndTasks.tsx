@@ -11,10 +11,18 @@ import {
   Check,
   X,
   Pencil,
+  UserX,
+  Trash2,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { fmtDateTime } from "@/lib/format";
 import { usePortalContext } from "@/app/(portal)/context";
+import {
+  canManageAccount,
+  getRankLabel,
+  getRoleRank,
+  hasUserPermission,
+} from "@/lib/rbac";
 
 interface StaffMember {
   id: string;
@@ -198,6 +206,57 @@ export default function StaffAndTasks({
   }, []);
 
   const selectedRole = roles.find((r) => r.id === selectedRoleId) || null;
+  const canManageAccounts = hasUserPermission(
+    currentUser,
+    "admin_manager",
+    "director",
+    "human_resources",
+    "can_manage_accounts"
+  );
+  const canManageRoles = hasUserPermission(
+    currentUser,
+    "admin_manager",
+    "director",
+    "can_manage_accounts"
+  );
+  const actorRank = getRoleRank(currentUser?.role_name, currentUser?.permissions);
+  const assignableRoles = roles.filter((r) => {
+    const rr = getRoleRank(r.name, r.permissions);
+    return actorRank >= 100 || (rr < 100 && rr <= actorRank);
+  });
+
+  const handleDeactivateOrDeleteStaff = async (
+    member: StaffMember,
+    permanent: boolean
+  ) => {
+    const actionLabel = permanent ? "permanently delete" : "deactivate";
+    if (
+      typeof window !== "undefined" &&
+      !window.confirm(
+        `Are you sure you want to ${actionLabel} ${member.full_name} (${member.email})?`
+      )
+    ) {
+      return;
+    }
+    try {
+      await apiFetch(
+        `/staff/${member.id}${permanent ? "?permanent=true" : ""}`,
+        { method: "DELETE" }
+      );
+      notify(
+        "ok",
+        permanent
+          ? `Deleted account ${member.full_name}`
+          : `Deactivated account ${member.full_name}`
+      );
+      await loadAll();
+    } catch (e: unknown) {
+      notify(
+        "err",
+        e instanceof Error ? e.message : `Failed to ${actionLabel} account`
+      );
+    }
+  };
 
   const saveRolePermissions = async (
     updatedPerms: Record<string, boolean>,
@@ -435,6 +494,7 @@ export default function StaffAndTasks({
       {/* Staff Directory */}
       {tab === "staff" && (
         <div className="grid lg:grid-cols-12 gap-6">
+          {canManageAccounts ? (
           <form
             onSubmit={handleCreateStaff}
             className="lg:col-span-4 bg-canvas rounded-xl border border-border-light p-5 space-y-3 self-start"
@@ -495,7 +555,7 @@ export default function StaffAndTasks({
               className="w-full px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
             >
               <option value="">-- Select Role --</option>
-              {roles.map((r) => (
+              {assignableRoles.map((r) => (
                 <option key={r.id} value={r.id}>
                   {r.name}
                 </option>
@@ -516,6 +576,14 @@ export default function StaffAndTasks({
               Create Account
             </button>
           </form>
+          ) : (
+            <div className="lg:col-span-4 bg-canvas rounded-xl border border-border-light p-5 self-start text-xs text-charcoal-muted space-y-1.5">
+              <p className="text-sm font-semibold text-charcoal">Account Management Restricted</p>
+              <p>
+                Only <strong>Super Admin</strong>, <strong>CEO / MD / ED</strong>, <strong>HR</strong>, or roles with <code>can_manage_accounts</code> can add, edit, or deactivate accounts.
+              </p>
+            </div>
+          )}
 
           <div className="lg:col-span-8 space-y-4">
             {editingStaffId && (
@@ -555,7 +623,7 @@ export default function StaffAndTasks({
                     className="px-3 py-1.5 border border-border-light rounded-lg bg-canvas"
                   >
                     <option value="">-- Select Role --</option>
-                    {roles.map((r) => (
+                    {assignableRoles.map((r) => (
                       <option key={r.id} value={r.id}>{r.name}</option>
                     ))}
                   </select>
@@ -633,13 +701,50 @@ export default function StaffAndTasks({
                       </span>
                     </td>
                     <td className="px-4 py-3 text-right">
-                      <button
-                        onClick={() => startEditStaff(s)}
-                        className="text-charcoal-faint hover:text-purple-brand"
-                        title="Edit staff member"
-                      >
-                        <Pencil size={13} />
-                      </button>
+                      {(() => {
+                        const targetRole = roles.find((r) => r.id === s.role_id);
+                        const allowed = canManageAccount(
+                          currentUser,
+                          targetRole?.name || s.role_name,
+                          targetRole?.permissions,
+                          s.id
+                        );
+                        if (!allowed) {
+                          return (
+                            <span className="text-[10px] text-charcoal-faint">
+                              {s.id === currentUser?.id ? "You" : "Protected"}
+                            </span>
+                          );
+                        }
+                        return (
+                          <div className="inline-flex items-center gap-2">
+                            <button
+                              onClick={() => startEditStaff(s)}
+                              className="text-charcoal-faint hover:text-purple-brand"
+                              title="Edit account"
+                            >
+                              <Pencil size={13} />
+                            </button>
+                            {s.is_active ? (
+                              <button
+                                onClick={() => handleDeactivateOrDeleteStaff(s, false)}
+                                className="text-charcoal-faint hover:text-amber-stat"
+                                title="Deactivate account"
+                              >
+                                <UserX size={13} />
+                              </button>
+                            ) : (
+                              <button
+                                onClick={() => handleDeactivateOrDeleteStaff(s, true)}
+                                className="text-charcoal-faint hover:text-red-stat"
+                                title="Delete account"
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </td>
                   </tr>
                 ))}
@@ -669,31 +774,36 @@ export default function StaffAndTasks({
                         : "hover:bg-canvas-subtle"
                     }`}
                   >
-                    {r.name}
+                    <span className="block">{r.name}</span>
+                    <span className="block text-[10px] text-charcoal-faint mt-0.5">
+                      {getRankLabel(getRoleRank(r.name, r.permissions))}
+                    </span>
                   </button>
                 ))}
               </div>
             </div>
 
-            <form
-              onSubmit={handleCreateRole}
-              className="bg-canvas rounded-xl border border-border-light p-3.5 space-y-2.5"
-            >
-              <p className="text-xs font-semibold text-charcoal">Create New Role</p>
-              <input
-                required
-                placeholder="e.g. Estate Officer"
-                value={newRoleName}
-                onChange={(e) => setNewRoleName(e.target.value)}
-                className="w-full px-3 py-1.5 text-xs border border-border-light rounded-lg"
-              />
-              <button
-                type="submit"
-                className="w-full py-1.5 text-xs font-medium bg-purple-brand text-white rounded-lg"
+            {canManageRoles && (
+              <form
+                onSubmit={handleCreateRole}
+                className="bg-canvas rounded-xl border border-border-light p-3.5 space-y-2.5"
               >
-                + Add Role
-              </button>
-            </form>
+                <p className="text-xs font-semibold text-charcoal">Create New Role</p>
+                <input
+                  required
+                  placeholder="e.g. Estate Officer"
+                  value={newRoleName}
+                  onChange={(e) => setNewRoleName(e.target.value)}
+                  className="w-full px-3 py-1.5 text-xs border border-border-light rounded-lg"
+                />
+                <button
+                  type="submit"
+                  className="w-full py-1.5 text-xs font-medium bg-purple-brand text-white rounded-lg"
+                >
+                  + Add Role
+                </button>
+              </form>
+            )}
           </div>
 
           <div className="lg:col-span-9 bg-canvas rounded-xl border border-border-light p-6 space-y-5">

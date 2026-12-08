@@ -3,9 +3,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
 from core.database import get_db
-from core.security import get_current_user, get_password_hash
+from core.security import get_current_user, get_password_hash, assert_can_manage_account
 from core.audit import log_audit
-from models.all import User, StaffAttendance, Memo
+from models.all import User, Role, StaffAttendance, Memo
 from schemas.staff import (
     StaffCreate,
     StaffUpdate,
@@ -45,6 +45,15 @@ async def create_staff(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    target_role = None
+    if staff.role_id:
+        role_res = await db.execute(select(Role).where(Role.id == staff.role_id))
+        target_role = role_res.scalars().first()
+        if not target_role:
+            raise HTTPException(status_code=404, detail="Selected role not found")
+
+    assert_can_manage_account(current_user, new_role=target_role)
+
     existing = await db.execute(select(User).where(User.email == staff.email))
     if existing.scalars().first():
         raise HTTPException(status_code=400, detail="Email already registered")
@@ -241,7 +250,22 @@ async def update_staff_member(
     if not user:
         raise HTTPException(status_code=404, detail="Staff member not found")
 
-    for field, value in update.model_dump(exclude_unset=True).items():
+    updates = update.model_dump(exclude_unset=True)
+    new_role = None
+    if updates.get("role_id"):
+        role_res = await db.execute(select(Role).where(Role.id == updates["role_id"]))
+        new_role = role_res.scalars().first()
+        if not new_role:
+            raise HTTPException(status_code=404, detail="Selected role not found")
+
+    assert_can_manage_account(
+        current_user,
+        target_user=user,
+        new_role=new_role,
+        is_deactivate=(updates.get("is_active") is False),
+    )
+
+    for field, value in updates.items():
         setattr(user, field, value)
 
     await log_audit(db, current_user, "STAFF_UPDATED", "user", user.id, {"full_name": user.full_name})
@@ -259,6 +283,7 @@ async def update_staff_member(
 @router.delete("/{user_id}", response_model=StaffResponse)
 async def soft_delete_staff(
     user_id: UUID,
+    permanent: bool = Query(False, description="Permanently delete if no linked financial/client records exist"),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -268,6 +293,24 @@ async def soft_delete_staff(
     user = result.scalars().first()
     if not user:
         raise HTTPException(status_code=404, detail="Staff member not found")
+
+    assert_can_manage_account(current_user, target_user=user, is_deactivate=True)
+
+    if permanent:
+        snapshot = StaffResponse.model_validate(user)
+        snapshot.role_name = user.role.name if user.role else None
+        snapshot.is_active = False
+        try:
+            await db.delete(user)
+            await log_audit(db, current_user, "STAFF_DELETED", "user", user_id, {"full_name": snapshot.full_name})
+            await db.commit()
+            return snapshot
+        except Exception:
+            await db.rollback()
+            raise HTTPException(
+                status_code=409,
+                detail="Account has linked sales, payments, or audit records and cannot be permanently deleted; deactivate it instead.",
+            )
 
     user.is_active = False
     await log_audit(db, current_user, "STAFF_DEACTIVATED", "user", user.id, {"full_name": user.full_name})
