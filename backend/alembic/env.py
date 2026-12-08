@@ -36,6 +36,7 @@ load_dotenv()
 # Ensure the app directory is in the path
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
+from core.database import normalize_asyncpg_url
 from models import Base
 target_metadata = Base.metadata
 
@@ -85,7 +86,7 @@ async def run_async_migrations() -> None:
     configuration = config.get_section(config.config_ini_section, {})
     database_url = os.environ.get("DATABASE_URL")
     if database_url:
-        configuration["sqlalchemy.url"] = database_url
+        configuration["sqlalchemy.url"] = normalize_asyncpg_url(database_url)
 
     connectable = async_engine_from_config(
         configuration,
