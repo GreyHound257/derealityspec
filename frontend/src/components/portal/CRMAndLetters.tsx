@@ -92,6 +92,7 @@ export default function CRMAndLetters() {
     notify_on_price_review: true,
     notify_debtors_on_due_date: true,
     days_before_due: 7,
+    default_interest_rate_pct: 5,
   });
   const [bdayCfg, setBdayCfg] = useState({
     enabled: true,
@@ -662,6 +663,45 @@ export default function CRMAndLetters() {
                   className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
                 />
               </div>
+              <div className="grid sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-charcoal mb-1">
+                    Auto-Warning Window (Days Before Due Date)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="60"
+                    value={debtorCfg.days_before_due ?? 7}
+                    onChange={(e) =>
+                      setDebtorCfg({
+                        ...debtorCfg,
+                        days_before_due: Number(e.target.value) || 0,
+                      })
+                    }
+                    className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-charcoal mb-1">
+                    Suggested Default Penalty (%) for Calculator
+                  </label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="0"
+                    max="100"
+                    value={debtorCfg.default_interest_rate_pct ?? 5}
+                    onChange={(e) =>
+                      setDebtorCfg({
+                        ...debtorCfg,
+                        default_interest_rate_pct: Number(e.target.value) || 0,
+                      })
+                    }
+                    className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
+                  />
+                </div>
+              </div>
               <div className="flex flex-wrap gap-6 pt-1 text-xs">
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input
@@ -701,12 +741,37 @@ export default function CRMAndLetters() {
                 </label>
               </div>
             </div>
-            <button
-              onClick={handleSaveAutomation}
-              className="px-5 py-2.5 text-sm font-medium bg-purple-brand text-white rounded-lg"
-            >
-              Save Automation Settings
-            </button>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                onClick={handleSaveAutomation}
+                className="px-5 py-2.5 text-sm font-medium bg-purple-brand text-white rounded-lg"
+              >
+                Save Automation Settings
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const res = await apiFetch("/crm/debtors/run-warnings", {
+                      method: "POST",
+                    });
+                    notify(
+                      "ok",
+                      `Warnings checked: ${res.sent_count} sent, ${res.queued_count} queued, ${res.skipped_already_warned} skipped (already warned today)`
+                    );
+                    await loadAll();
+                  } catch (e: unknown) {
+                    notify(
+                      "err",
+                      e instanceof Error ? e.message : "Failed to run warnings"
+                    );
+                  }
+                }}
+                className="px-4 py-2.5 text-sm font-medium border border-amber-stat/40 text-amber-stat bg-amber-stat/10 rounded-lg hover:bg-amber-stat hover:text-white transition-colors"
+              >
+                Send Due/Overdue Warnings Now
+              </button>
+            </div>
           </div>
 
           <div className="lg:col-span-4 bg-canvas rounded-xl border border-border-light p-5 self-start space-y-3">

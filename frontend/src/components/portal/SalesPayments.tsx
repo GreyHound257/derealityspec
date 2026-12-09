@@ -11,10 +11,13 @@ import {
   Plus,
   Check,
   X,
+  AlertTriangle,
+  Percent,
 } from "lucide-react";
 import { apiFetch, BACKEND_ORIGIN } from "@/lib/api";
 import { fmtNgn, fmtDate, downloadCsv } from "@/lib/format";
 import { usePortalContext } from "@/app/(portal)/context";
+import { hasUserPermission } from "@/lib/rbac";
 
 interface PaymentItem {
   id: string;
@@ -38,11 +41,24 @@ interface DebtorItem {
   client_name: string;
   client_email: string;
   client_phone: string;
+  estate_name?: string;
+  plot_number?: string;
   property: string;
+  base_price?: number;
+  interest?: number;
   total: number;
   paid: number;
   balance: number;
+  monthly_due?: number;
   due_date?: string;
+  due_soon?: boolean;
+}
+
+interface DebtorWarningsSummary {
+  overdue_count: number;
+  due_soon_count: number;
+  days_before_due: number;
+  default_interest_rate_pct: number;
 }
 
 interface ExpenseItem {
@@ -66,12 +82,36 @@ export default function SalesPayments() {
   >("overdue");
 
   const [payments, setPayments] = useState<PaymentItem[]>([]);
-  const [debtors, setDebtors] = useState<Record<string, DebtorItem[]>>({
+  const [debtors, setDebtors] = useState<{
+    overdue: DebtorItem[];
+    due: DebtorItem[];
+    in_future: DebtorItem[];
+    no_due_date: DebtorItem[];
+  }>({
     overdue: [],
     due: [],
     in_future: [],
     no_due_date: [],
   });
+  const [debtorWarnings, setDebtorWarnings] = useState<DebtorWarningsSummary>({
+    overdue_count: 0,
+    due_soon_count: 0,
+    days_before_due: 7,
+    default_interest_rate_pct: 5,
+  });
+  const [penaltyTarget, setPenaltyTarget] = useState<DebtorItem | null>(null);
+  const [penaltyForm, setPenaltyForm] = useState<{
+    mode: "percent" | "fixed";
+    base: "monthly" | "balance" | "total";
+    value: string;
+    note: string;
+  }>({
+    mode: "percent",
+    base: "monthly",
+    value: "5",
+    note: "",
+  });
+  const [runningWarnings, setRunningWarnings] = useState(false);
   const [expenses, setExpenses] = useState<ExpenseItem[]>([]);
   const [staff, setStaff] = useState<{ id: string; full_name: string }[]>([]);
   const [search, setSearch] = useState("");
@@ -106,9 +146,15 @@ export default function SalesPayments() {
         apiFetch("/staff/"),
       ]);
       setPayments(pay || []);
-      setDebtors(
-        deb || { overdue: [], due: [], in_future: [], no_due_date: [] }
-      );
+      setDebtors({
+        overdue: deb?.overdue || [],
+        due: deb?.due || [],
+        in_future: deb?.in_future || [],
+        no_due_date: deb?.no_due_date || [],
+      });
+      if (deb?.warnings) {
+        setDebtorWarnings(deb.warnings);
+      }
       setExpenses(exp || []);
       setStaff(st || []);
     } catch (e: unknown) {
@@ -170,6 +216,95 @@ export default function SalesPayments() {
       notify("ok", `Reminder email logged/dispatched to ${d.client_email}`);
     } catch (e: unknown) {
       notify("err", e instanceof Error ? e.message : "Failed to send reminder");
+    }
+  };
+
+  const canApplyPenalty = hasUserPermission(
+    currentUser,
+    "approve_payments",
+    "payment_authorization",
+    "change_plot_price",
+    "admin_manager",
+    "director"
+  );
+
+  const openPenaltyModal = (d: DebtorItem) => {
+    setPenaltyTarget(d);
+    setPenaltyForm({
+      mode: "percent",
+      base: (d.monthly_due || 0) > 0 ? "monthly" : "balance",
+      value: String(debtorWarnings.default_interest_rate_pct || 5),
+      note: "",
+    });
+  };
+
+  const previewPenaltyAmount = (() => {
+    if (!penaltyTarget) return 0;
+    const val = Number(penaltyForm.value) || 0;
+    if (val <= 0) return 0;
+    if (penaltyForm.mode === "fixed") return Math.round(val * 100) / 100;
+    const baseAmt =
+      penaltyForm.base === "monthly"
+        ? penaltyTarget.monthly_due || 0
+        : penaltyForm.base === "balance"
+        ? penaltyTarget.balance
+        : penaltyTarget.base_price ?? penaltyTarget.total;
+    return Math.round(baseAmt * (val / 100) * 100) / 100;
+  })();
+
+  const handleApplyPenalty = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!penaltyTarget) return;
+    try {
+      const res = await apiFetch(
+        `/clients/debtors/${penaltyTarget.plot_id}/apply-penalty`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            mode: penaltyForm.mode,
+            base: penaltyForm.base,
+            value: Number(penaltyForm.value),
+            note: penaltyForm.note || null,
+          }),
+        }
+      );
+      notify(
+        "ok",
+        `Added ${fmtNgn(res?.added_penalty || previewPenaltyAmount)} penalty to ${
+          penaltyTarget.property
+        }`
+      );
+      setPenaltyTarget(null);
+      await loadAll();
+    } catch (err: unknown) {
+      notify(
+        "err",
+        err instanceof Error ? err.message : "Failed to apply penalty"
+      );
+    }
+  };
+
+  const handleRunAutoWarnings = async () => {
+    setRunningWarnings(true);
+    try {
+      const res = await apiFetch("/crm/debtors/run-warnings", {
+        method: "POST",
+      });
+      if (res?.enabled === false) {
+        notify("err", res.message || "Debtor warnings are disabled in CRM");
+      } else {
+        notify(
+          "ok",
+          `Auto-Warning check complete: ${res.sent_count} sent, ${res.queued_count} queued, ${res.skipped_already_warned} already warned today`
+        );
+      }
+    } catch (err: unknown) {
+      notify(
+        "err",
+        err instanceof Error ? err.message : "Auto-warning dispatch failed"
+      );
+    } finally {
+      setRunningWarnings(false);
     }
   };
 
@@ -472,6 +607,159 @@ export default function SalesPayments() {
 
       {/* Debtors Tab (matching video scene20041) */}
       {tab === "debtors" && (
+        <div className="space-y-4">
+          {(debtorWarnings.overdue_count > 0 || debtorWarnings.due_soon_count > 0) && (
+            <div className="p-4 rounded-xl bg-amber-stat/10 border border-amber-stat/30 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle size={18} className="text-amber-stat mt-0.5 shrink-0" />
+                <div>
+                  <p className="text-sm font-semibold text-charcoal">
+                    Auto-Warning Alert: {debtorWarnings.overdue_count} Overdue ·{" "}
+                    {debtorWarnings.due_soon_count} Due Within {debtorWarnings.days_before_due} Days
+                  </p>
+                  <p className="text-xs text-charcoal-muted mt-0.5">
+                    Send deduplicated email warnings (max once per day per account) or review & apply a custom penalty per account below.
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={handleRunAutoWarnings}
+                disabled={runningWarnings}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-amber-stat text-white rounded-lg hover:opacity-90 disabled:opacity-60"
+              >
+                <Mail size={13} />
+                {runningWarnings ? "Sending Warnings..." : "Send Auto-Warnings Now"}
+              </button>
+            </div>
+          )}
+
+          {penaltyTarget && (
+            <form
+              onSubmit={handleApplyPenalty}
+              className="p-5 rounded-xl bg-canvas border-2 border-purple-brand/30 space-y-4"
+            >
+              <div className="flex items-center justify-between">
+                <div>
+                  <h4 className="text-sm font-semibold text-charcoal flex items-center gap-1.5">
+                    <Percent size={14} className="text-purple-brand" />
+                    Calculate &amp; Apply Penalty — {penaltyTarget.client_name}
+                  </h4>
+                  <p className="text-xs text-charcoal-muted mt-0.5">
+                    {penaltyTarget.property} · Balance:{" "}
+                    <strong>{fmtNgn(penaltyTarget.balance)}</strong> · This Month&apos;s Due:{" "}
+                    <strong>{fmtNgn(penaltyTarget.monthly_due || 0)}</strong>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPenaltyTarget(null)}
+                  className="text-xs text-charcoal-muted hover:text-charcoal"
+                >
+                  Cancel
+                </button>
+              </div>
+
+              <div className="grid sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-[11px] font-medium text-charcoal mb-1">
+                    Penalty Unit
+                  </label>
+                  <select
+                    value={penaltyForm.mode}
+                    onChange={(e) =>
+                      setPenaltyForm({
+                        ...penaltyForm,
+                        mode: e.target.value as "percent" | "fixed",
+                      })
+                    }
+                    className="w-full px-3 py-2 text-xs border border-border-light rounded-lg bg-canvas"
+                  >
+                    <option value="percent">Percent (%)</option>
+                    <option value="fixed">Fixed Amount (₦)</option>
+                  </select>
+                </div>
+
+                {penaltyForm.mode === "percent" && (
+                  <div>
+                    <label className="block text-[11px] font-medium text-charcoal mb-1">
+                      Calculate % Based On
+                    </label>
+                    <select
+                      value={penaltyForm.base}
+                      onChange={(e) =>
+                        setPenaltyForm({
+                          ...penaltyForm,
+                          base: e.target.value as "monthly" | "balance" | "total",
+                        })
+                      }
+                      className="w-full px-3 py-2 text-xs border border-border-light rounded-lg bg-canvas"
+                    >
+                      <option value="monthly">
+                        This Month&apos;s Due ({fmtNgn(penaltyTarget.monthly_due || 0)})
+                      </option>
+                      <option value="balance">
+                        Remaining Balance ({fmtNgn(penaltyTarget.balance)})
+                      </option>
+                      <option value="total">
+                        Total Plot Price ({fmtNgn(penaltyTarget.base_price ?? penaltyTarget.total)})
+                      </option>
+                    </select>
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-[11px] font-medium text-charcoal mb-1">
+                    {penaltyForm.mode === "percent" ? "Rate (%)" : "Penalty Fee (₦)"}
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    required
+                    value={penaltyForm.value}
+                    onChange={(e) =>
+                      setPenaltyForm({ ...penaltyForm, value: e.target.value })
+                    }
+                    className="w-full px-3 py-2 text-xs border border-border-light rounded-lg"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-charcoal mb-1">
+                    Reason / Note (Optional)
+                  </label>
+                  <input
+                    placeholder="e.g. Late Month 2 payment"
+                    value={penaltyForm.note}
+                    onChange={(e) =>
+                      setPenaltyForm({ ...penaltyForm, note: e.target.value })
+                    }
+                    className="w-full px-3 py-2 text-xs border border-border-light rounded-lg"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <p className="text-xs text-charcoal">
+                  Calculated Penalty:{" "}
+                  <strong className="text-red-stat text-sm">
+                    +{fmtNgn(previewPenaltyAmount)}
+                  </strong>{" "}
+                  <span className="text-charcoal-muted">
+                    (New balance: {fmtNgn(penaltyTarget.balance + previewPenaltyAmount)})
+                  </span>
+                </p>
+                <button
+                  type="submit"
+                  disabled={previewPenaltyAmount <= 0}
+                  className="px-4 py-2 text-xs font-medium bg-purple-brand text-white rounded-lg hover:bg-purple-deep disabled:opacity-50"
+                >
+                  Apply Penalty to Account
+                </button>
+              </div>
+            </form>
+          )}
+
         <div className="bg-canvas rounded-xl border border-border-light overflow-hidden">
           <div className="grid grid-cols-4 bg-purple-brand text-white text-xs font-medium">
             {[
@@ -501,11 +789,11 @@ export default function SalesPayments() {
                   {[
                     "Client",
                     "Property",
-                    "Total",
-                    "Paid",
+                    "Total / Penalty",
+                    "Monthly Due",
                     "Balance",
                     "Due Date",
-                    "Action",
+                    "Actions",
                   ].map((h) => (
                     <th
                       key={h}
@@ -543,23 +831,47 @@ export default function SalesPayments() {
                       <td className="px-4 py-3 text-xs text-charcoal">
                         {d.property}
                       </td>
-                      <td className="px-4 py-3">{fmtNgn(d.total)}</td>
-                      <td className="px-4 py-3 text-green-stat">
-                        {fmtNgn(d.paid)}
+                      <td className="px-4 py-3 text-xs">
+                        <p className="text-charcoal font-medium">{fmtNgn(d.total)}</p>
+                        {(d.interest || 0) > 0 && (
+                          <p className="text-[10px] text-amber-stat">
+                            Incl. {fmtNgn(d.interest || 0)} penalty
+                          </p>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-xs font-medium text-charcoal">
+                        {d.monthly_due && d.monthly_due > 0
+                          ? fmtNgn(d.monthly_due)
+                          : "—"}
                       </td>
                       <td className="px-4 py-3 font-semibold text-red-stat">
                         {fmtNgn(d.balance)}
                       </td>
                       <td className="px-4 py-3 text-xs">
-                        {d.due_date || "—"}
+                        <p>{d.due_date || "—"}</p>
+                        {d.due_soon && (
+                          <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-amber-stat/15 text-amber-stat text-[10px] font-medium">
+                            Due Soon
+                          </span>
+                        )}
                       </td>
                       <td className="px-4 py-3">
-                        <button
-                          onClick={() => handleSendDebtorReminder(d)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-purple-brand text-white rounded-lg hover:bg-purple-deep"
-                        >
-                          <Mail size={12} /> Send Email Reminder
-                        </button>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            onClick={() => handleSendDebtorReminder(d)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium bg-purple-brand text-white rounded-lg hover:bg-purple-deep"
+                          >
+                            <Mail size={12} /> Remind
+                          </button>
+                          {canApplyPenalty && (
+                            <button
+                              onClick={() => openPenaltyModal(d)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium border border-amber-stat/40 text-amber-stat bg-amber-stat/10 rounded-lg hover:bg-amber-stat hover:text-white transition-colors"
+                            >
+                              <Percent size={12} /> Penalty
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))
@@ -567,6 +879,7 @@ export default function SalesPayments() {
               </tbody>
             </table>
           </div>
+        </div>
         </div>
       )}
 

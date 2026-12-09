@@ -1,9 +1,10 @@
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
 from core.database import get_db
-from core.security import get_current_user
+from core.security import get_current_user, require_permission
 from core.audit import log_audit
 from models.all import (
     Client,
@@ -15,6 +16,8 @@ from models.all import (
     PaymentStatus,
     ServicePayment,
     AgentPay,
+    AuditLog,
+    CrmSetting,
     User,
 )
 from schemas.clients import (
@@ -26,9 +29,9 @@ from schemas.clients import (
     ServicePaymentCreate,
     ServicePaymentResponse,
 )
-from typing import List
+from typing import List, Literal, Optional
 from uuid import UUID
-from datetime import date
+from datetime import date, timedelta
 
 router = APIRouter()
 
@@ -74,12 +77,25 @@ async def list_clients(
     return [_serialize_client(c) for c in result.scalars().all()]
 
 
+class ApplyPenaltyRequest(BaseModel):
+    mode: Literal["percent", "fixed"]
+    value: float
+    base: Literal["monthly", "balance", "total"] = "monthly"
+    note: Optional[str] = None
+
+
 @router.get("/debtors/list")
 async def list_debtors(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Categorize clients with unpaid balances into overdue, due, in_future, no_due_date."""
+    """Categorize clients with unpaid balances and compute monthly installment due + warning window."""
+    cfg_res = await db.execute(select(CrmSetting).where(CrmSetting.key == "debtors_automation"))
+    cfg_row = cfg_res.scalars().first()
+    cfg_val = (cfg_row.value if cfg_row and isinstance(cfg_row.value, dict) else {})
+    days_before_due = int(cfg_val.get("days_before_due", 7) or 7)
+    default_pct = float(cfg_val.get("default_interest_rate_pct", 5.0) or 5.0)
+
     result = await db.execute(
         select(Plot)
         .options(
@@ -92,9 +108,13 @@ async def list_debtors(
         .where(Plot.client_id.isnot(None), Plot.status != PlotStatus.REVOKED)
     )
     plots = result.scalars().all()
-    today_str = date.today().isoformat()
+    today = date.today()
+    today_str = today.isoformat()
+    warn_cutoff_str = (today + timedelta(days=days_before_due)).isoformat()
 
     categorized = {"overdue": [], "due": [], "in_future": [], "no_due_date": []}
+    due_soon_count = 0
+
     for p in plots:
         net_total = max(0.0, p.total_price - p.discount + p.interest + p.markup)
         paid = sum(pay.amount for pay in p.payments if pay.status == PaymentStatus.APPROVED)
@@ -103,7 +123,12 @@ async def list_debtors(
             continue
 
         unpaid_insts = sorted([i for i in p.installments if not i.is_paid], key=lambda x: x.due_date)
-        next_due = unpaid_insts[0].due_date if unpaid_insts else None
+        next_inst = unpaid_insts[0] if unpaid_insts else None
+        next_due = next_inst.due_date if next_inst else None
+        monthly_due = float(next_inst.amount_due) if next_inst else 0.0
+        due_soon = bool(next_due and today_str <= next_due <= warn_cutoff_str)
+        if due_soon:
+            due_soon_count += 1
 
         item = {
             "plot_id": str(p.id),
@@ -111,11 +136,17 @@ async def list_debtors(
             "client_name": p.client.full_name if p.client else "Unknown",
             "client_email": p.client.email if p.client else "",
             "client_phone": p.client.phone if p.client else "",
+            "estate_name": p.estate.name if p.estate else "",
+            "plot_number": p.plot_number,
             "property": f"{p.estate.name if p.estate else ''} {p.prototype.name if p.prototype else ''} {p.plot_number}".strip(),
+            "base_price": float(p.total_price),
+            "interest": float(p.interest or 0.0),
             "total": net_total,
             "paid": paid,
             "balance": balance,
+            "monthly_due": monthly_due,
             "due_date": next_due,
+            "due_soon": due_soon,
         }
 
         if not next_due:
@@ -127,7 +158,104 @@ async def list_debtors(
         else:
             categorized["in_future"].append(item)
 
-    return categorized
+    return {
+        **categorized,
+        "warnings": {
+            "overdue_count": len(categorized["overdue"]),
+            "due_soon_count": due_soon_count,
+            "days_before_due": days_before_due,
+            "default_interest_rate_pct": default_pct,
+        },
+    }
+
+
+@router.post("/debtors/{plot_id}/apply-penalty")
+async def apply_debtor_penalty(
+    plot_id: UUID,
+    payload: ApplyPenaltyRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(
+        require_permission(
+            "approve_payments",
+            "payment_authorization",
+            "change_plot_price",
+            "admin_manager",
+            "director",
+        )
+    ),
+):
+    """Apply an explicit fixed (₦) or percentage penalty (on monthly due, remaining balance, or total price)."""
+    if payload.value <= 0:
+        raise HTTPException(status_code=400, detail="Penalty value must be greater than zero.")
+
+    res = await db.execute(
+        select(Plot)
+        .options(
+            selectinload(Plot.payments),
+            selectinload(Plot.installments),
+            selectinload(Plot.client),
+            selectinload(Plot.estate),
+        )
+        .where(Plot.id == plot_id)
+    )
+    plot = res.scalars().first()
+    if not plot:
+        raise HTTPException(status_code=404, detail="Plot not found.")
+
+    net_total = max(0.0, plot.total_price - plot.discount + plot.interest + plot.markup)
+    paid = sum(pay.amount for pay in plot.payments if pay.status == PaymentStatus.APPROVED)
+    balance = max(0.0, net_total - paid)
+    unpaid_insts = sorted([i for i in plot.installments if not i.is_paid], key=lambda x: x.due_date)
+    monthly_due = float(unpaid_insts[0].amount_due) if unpaid_insts else 0.0
+
+    if payload.mode == "fixed":
+        base_amount = payload.value
+        added_penalty = round(payload.value, 2)
+    else:
+        if payload.base == "monthly":
+            if monthly_due <= 0:
+                raise HTTPException(
+                    status_code=400,
+                    detail="This plot has no unpaid monthly installment amount. Choose Remaining Balance, Total Price, or Fixed Naira instead.",
+                )
+            base_amount = monthly_due
+        elif payload.base == "balance":
+            base_amount = balance
+        else:
+            base_amount = float(plot.total_price)
+        added_penalty = round(base_amount * (payload.value / 100.0), 2)
+
+    if added_penalty <= 0:
+        raise HTTPException(status_code=400, detail="Computed penalty amount must be positive.")
+
+    plot.interest = round((plot.interest or 0.0) + added_penalty, 2)
+    await log_audit(
+        db,
+        current_user,
+        "PLOT_PENALTY_APPLIED",
+        "plot",
+        plot.id,
+        {
+            "plot_number": plot.plot_number,
+            "estate": plot.estate.name if plot.estate else None,
+            "client": plot.client.full_name if plot.client else None,
+            "mode": payload.mode,
+            "value": payload.value,
+            "base": payload.base if payload.mode == "percent" else "fixed",
+            "base_amount": base_amount,
+            "added_penalty": added_penalty,
+            "new_interest": plot.interest,
+            "note": payload.note,
+        },
+    )
+    await db.commit()
+
+    return {
+        "plot_id": str(plot.id),
+        "added_penalty": added_penalty,
+        "new_interest": plot.interest,
+        "new_total": max(0.0, plot.total_price - plot.discount + plot.interest + plot.markup),
+    }
 
 
 @router.post("/", response_model=ClientResponse, status_code=status.HTTP_201_CREATED)

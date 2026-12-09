@@ -1,15 +1,16 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
+from sqlalchemy.orm import selectinload
 import httpx
 from core.database import get_db
 from core.security import get_current_user
 from core.config import NODEMAILER_API_URL, NODEMAILER_API_KEY
 from core.audit import log_audit
-from models.all import EmailLog, CrmSetting, Client, User
+from models.all import EmailLog, CrmSetting, CmsSetting, Client, Plot, PlotStatus, Payment, PaymentStatus, User
 from schemas.crm_cms import EmailSendRequest, EmailLogResponse, CrmSettingUpdate
-from typing import List
-from datetime import date
+from typing import List, Optional
+from datetime import date, datetime, timedelta, timezone
 
 router = APIRouter()
 
@@ -38,6 +39,28 @@ async def get_email_status(current_user: User = Depends(get_current_user)):
         return {"url": target_url, "reachable": False, "smtp_configured": False}
 
 
+async def _dispatch_nodemailer(target_url: str, recipient: str, subject: str, html: str) -> tuple[str, str]:
+    """Send a single email via configured Nodemailer endpoint and return (status, detail)."""
+    if not target_url:
+        return "queued", "NODEMAILER_API_URL not configured — saved to outbox log"
+    is_local = "127.0.0.1" in target_url or "localhost" in target_url
+    try:
+        headers = {"Content-Type": "application/json"}
+        if NODEMAILER_API_KEY:
+            headers["Authorization"] = f"Bearer {NODEMAILER_API_KEY}"
+        async with httpx.AsyncClient(timeout=12.0, trust_env=not is_local) as client:
+            resp = await client.post(
+                target_url,
+                json={"to": recipient, "subject": subject, "html": html},
+                headers=headers,
+            )
+            if resp.status_code < 300:
+                return "sent", f"HTTP {resp.status_code}"
+            return "failed", f"HTTP {resp.status_code}: {resp.text[:200]}"
+    except Exception as exc:
+        return "failed", str(exc)[:200]
+
+
 @router.post("/email/send")
 async def send_email_via_nodemailer(
     payload: EmailSendRequest,
@@ -49,37 +72,12 @@ async def send_email_via_nodemailer(
         raise HTTPException(status_code=400, detail="At least one recipient email is required")
 
     target_url = (payload.nodemailer_url or NODEMAILER_API_URL or "").strip()
-    is_local = "127.0.0.1" in target_url or "localhost" in target_url
     logs_created = []
 
     for recipient in payload.recipients:
-        dispatch_status = "queued"
-        provider_resp = "NODEMAILER_API_URL not configured — saved to outbox log"
-
-        if target_url:
-            try:
-                headers = {"Content-Type": "application/json"}
-                if NODEMAILER_API_KEY:
-                    headers["Authorization"] = f"Bearer {NODEMAILER_API_KEY}"
-                async with httpx.AsyncClient(timeout=12.0, trust_env=not is_local) as client:
-                    resp = await client.post(
-                        target_url,
-                        json={
-                            "to": recipient,
-                            "subject": payload.subject,
-                            "html": payload.body_html,
-                        },
-                        headers=headers,
-                    )
-                    if resp.status_code < 300:
-                        dispatch_status = "sent"
-                        provider_resp = f"HTTP {resp.status_code}"
-                    else:
-                        dispatch_status = "failed"
-                        provider_resp = f"HTTP {resp.status_code}: {resp.text[:200]}"
-            except Exception as exc:
-                dispatch_status = "failed"
-                provider_resp = str(exc)[:200]
+        dispatch_status, provider_resp = await _dispatch_nodemailer(
+            target_url, recipient, payload.subject, payload.body_html
+        )
 
         log_entry = EmailLog(
             recipient_email=recipient,
@@ -168,3 +166,153 @@ async def list_birthday_clients(
         if c.dob and current_month in c.dob
     ]
     return matches
+
+
+@router.post("/debtors/run-warnings")
+async def run_debtor_warnings(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Send email warnings for overdue and soon-due accounts (deduplicated once per day per account/plot)."""
+    cron_header = (request.headers.get("x-cron-secret") or "").strip()
+    actor: Optional[User] = None
+    if not (NODEMAILER_API_KEY and cron_header == NODEMAILER_API_KEY):
+        actor = await get_current_user(request, db)
+
+    cfg_res = await db.execute(select(CrmSetting).where(CrmSetting.key == "debtors_automation"))
+    cfg_row = cfg_res.scalars().first()
+    cfg_val = cfg_row.value if cfg_row and isinstance(cfg_row.value, dict) else {}
+
+    cms_res = await db.execute(select(CmsSetting).limit(1))
+    cms_row = cms_res.scalars().first()
+    notif_prefs = (cms_row.notification_prefs if cms_row and isinstance(cms_row.notification_prefs, dict) else {})
+    if cfg_val.get("notify_debtors_on_due_date") is False or notif_prefs.get("email_payment_reminder") is False:
+        return {
+            "enabled": False,
+            "sent_count": 0,
+            "queued_count": 0,
+            "skipped_already_warned": 0,
+            "total_flagged": 0,
+            "message": "Debtor email warnings are currently paused in settings.",
+        }
+
+    days_before_due = int(cfg_val.get("days_before_due", 7) or 7)
+    tpl = cfg_val.get(
+        "debtor_reminder_message",
+        "Dear {{client_name}}, this is a friendly reminder that your installment balance of {{balance}} for {{plot_number}} ({{estate_name}}) is due on {{due_date}}.",
+    )
+
+    today = date.today()
+    warn_cutoff = (today + timedelta(days=days_before_due)).isoformat()
+    start_of_day = datetime(today.year, today.month, today.day, tzinfo=timezone.utc)
+
+    already_res = await db.execute(
+        select(EmailLog.recipient_email, EmailLog.subject).where(
+            EmailLog.category == "debtor_warning",
+            EmailLog.created_at >= start_of_day,
+        )
+    )
+    already_sent_pairs = {(r[0], r[1]) for r in already_res.all()}
+
+    plots_res = await db.execute(
+        select(Plot)
+        .options(
+            selectinload(Plot.client),
+            selectinload(Plot.estate),
+            selectinload(Plot.payments),
+            selectinload(Plot.installments),
+        )
+        .where(Plot.client_id.isnot(None), Plot.status != PlotStatus.REVOKED)
+    )
+    plots = plots_res.scalars().all()
+    target_url = (NODEMAILER_API_URL or "").strip()
+
+    sent_count = 0
+    queued_count = 0
+    skipped = 0
+    flagged = 0
+
+    for p in plots:
+        if not p.client or not p.client.email:
+            continue
+        net_total = max(0.0, p.total_price - p.discount + p.interest + p.markup)
+        paid = sum(pay.amount for pay in p.payments if pay.status == PaymentStatus.APPROVED)
+        balance = max(0.0, net_total - paid)
+        if balance <= 0:
+            continue
+
+        unpaid_insts = sorted([i for i in p.installments if not i.is_paid], key=lambda x: x.due_date)
+        if not unpaid_insts:
+            continue
+        next_inst = unpaid_insts[0]
+        if next_inst.due_date > warn_cutoff:
+            continue
+
+        flagged += 1
+        estate_name = p.estate.name if p.estate else "Estate"
+        status_tag = "Overdue Payment Notice" if next_inst.due_date < today.isoformat() else "Upcoming Payment Reminder"
+        subject = f"{status_tag} — {estate_name} ({p.plot_number})"
+
+        if (p.client.email, subject) in already_sent_pairs:
+            skipped += 1
+            continue
+
+        body_text = (
+            tpl.replace("{{client_name}}", p.client.full_name)
+            .replace("{{balance}}", f"₦{balance:,.2f}")
+            .replace("{{monthly_due}}", f"₦{next_inst.amount_due:,.2f}")
+            .replace("{{plot_number}}", p.plot_number)
+            .replace("{{estate_name}}", estate_name)
+            .replace("{{due_date}}", next_inst.due_date)
+        )
+        body_html = (
+            f"<p>{body_text}</p>"
+            f"<p><strong>Installment Due:</strong> ₦{next_inst.amount_due:,.2f} · "
+            f"<strong>Total Balance:</strong> ₦{balance:,.2f}</p>"
+            f"<p>Regards,<br/>De Reality Spec Ltd.</p>"
+        )
+
+        dispatch_status, provider_resp = await _dispatch_nodemailer(
+            target_url, p.client.email, subject, body_html
+        )
+        if dispatch_status == "sent":
+            sent_count += 1
+        elif dispatch_status == "queued":
+            queued_count += 1
+
+        db.add(
+            EmailLog(
+                recipient_email=p.client.email,
+                recipient_name=p.client.full_name,
+                subject=subject,
+                body_html=body_html,
+                category="debtor_warning",
+                status=dispatch_status,
+                provider_response=provider_resp,
+                sent_by_id=actor.id if actor else None,
+            )
+        )
+        already_sent_pairs.add((p.client.email, subject))
+
+    await log_audit(
+        db,
+        actor,
+        "DEBTOR_AUTO_WARNINGS_RUN",
+        "crm",
+        None,
+        {
+            "flagged": flagged,
+            "sent": sent_count,
+            "queued": queued_count,
+            "skipped": skipped,
+        },
+    )
+    await db.commit()
+
+    return {
+        "enabled": True,
+        "sent_count": sent_count,
+        "queued_count": queued_count,
+        "skipped_already_warned": skipped,
+        "total_flagged": flagged,
+    }
