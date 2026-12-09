@@ -53,6 +53,40 @@ export default function ValueProps() {
             </motion.div>
           ))}
         </div>
+
+        {Array.isArray(settings.management_json) && settings.management_json.length > 0 && (
+          <div className="mt-20">
+            <div className="text-center mb-10">
+              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-purple-brand mb-2">
+                Leadership
+              </p>
+              <h3 className="font-display text-2xl sm:text-3xl text-charcoal">
+                Management Team
+              </h3>
+            </div>
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
+              {settings.management_json.map((member, idx) => (
+                <div
+                  key={idx}
+                  className="bg-canvas p-6 rounded-xl border border-border-light space-y-2"
+                >
+                  {member.image_url && (
+                    <img
+                      src={member.image_url}
+                      alt={member.name}
+                      className="w-14 h-14 rounded-full object-cover mb-2 border border-border-light"
+                    />
+                  )}
+                  <h4 className="text-base font-semibold text-charcoal">{member.name}</h4>
+                  <p className="text-xs font-medium text-purple-brand">{member.role}</p>
+                  {member.bio && (
+                    <p className="text-xs text-charcoal-muted leading-relaxed">{member.bio}</p>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </section>
   );

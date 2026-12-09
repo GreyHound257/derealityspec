@@ -15,10 +15,26 @@ const outfit = Outfit({
 });
 
 export const metadata: Metadata = {
-  title: "De Reality Spec — Premium Land Banking",
+  metadataBase: new URL(
+    (process.env.NEXT_PUBLIC_SITE_URL || "https://derealityspec.vercel.app").replace(/\/+$/, "")
+  ),
+  title: {
+    default: "De Reality Spec — Premium Land Banking & Real Estate in Nigeria",
+    template: "%s | De Reality Spec Ltd.",
+  },
   description:
-    "De Reality Spec Ltd. — Real Estate · Investment · Property Development. Premium land banking, estate management, and investment opportunities.",
-  keywords: ["real estate", "land banking", "property development", "Nigeria", "De Reality Spec"],
+    "De Reality Spec Ltd. — Real Estate · Investment · Property Development. Verified land banking, C of O / Governor's Consent estates, and flexible plot allocation across Lagos and Ogun.",
+  keywords: [
+    "real estate",
+    "land banking",
+    "land for sale in Lagos",
+    "property development Nigeria",
+    "De Reality Spec",
+    "verified plots",
+  ],
+  alternates: {
+    canonical: "/",
+  },
   icons: {
     icon: [
       { url: "/favicon.png", type: "image/png" },
@@ -27,11 +43,16 @@ export const metadata: Metadata = {
     apple: "/favicon.png",
   },
   openGraph: {
-    title: "De Reality Spec Ltd.",
-    description: "Premium Land Banking & Real Estate Development in Nigeria",
-    siteName: "De Reality Spec",
+    title: "De Reality Spec Ltd. — Premium Land Banking",
+    description: "Verified, survey-backed land banking & real estate development in Nigeria.",
+    siteName: "De Reality Spec Ltd.",
     locale: "en_NG",
     type: "website",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "De Reality Spec Ltd.",
+    description: "Premium Land Banking & Real Estate Development in Nigeria",
   },
 };
 

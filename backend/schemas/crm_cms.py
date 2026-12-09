@@ -41,6 +41,8 @@ class CmsSettingsUpdate(BaseModel):
     about_html: Optional[str] = None
     services_json: Optional[List[Dict[str, Any]]] = None
     testimonials_json: Optional[List[Dict[str, Any]]] = None
+    sliders_json: Optional[List[Dict[str, Any]]] = None
+    management_json: Optional[List[Dict[str, Any]]] = None
     notification_prefs: Optional[Dict[str, Any]] = None
 
 
@@ -62,3 +64,20 @@ class CmsPageSubmission(BaseModel):
     email: str
     phone: Optional[str] = None
     message: Optional[str] = None
+
+
+class CmsPostCreate(BaseModel):
+    title: str
+    slug: str
+    summary: str = ""
+    content_html: str = ""
+    cover_image_url: Optional[str] = None
+    is_published: bool = True
+
+
+class CmsPostUpdate(BaseModel):
+    title: Optional[str] = None
+    summary: Optional[str] = None
+    content_html: Optional[str] = None
+    cover_image_url: Optional[str] = None
+    is_published: Optional[bool] = None

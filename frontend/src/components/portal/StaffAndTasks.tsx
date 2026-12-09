@@ -13,9 +13,11 @@ import {
   Pencil,
   UserX,
   Trash2,
+  CalendarOff,
+  BookOpenCheck,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
-import { fmtDateTime } from "@/lib/format";
+import { fmtDateTime, fmtNgn } from "@/lib/format";
 import { usePortalContext } from "@/app/(portal)/context";
 import {
   canManageAccount,
@@ -33,6 +35,8 @@ interface StaffMember {
   role_id?: string;
   role_name?: string;
   referral_code?: string;
+  salary_monthly?: number;
+  employment_type?: string;
   is_active: boolean;
 }
 
@@ -78,10 +82,33 @@ interface MemoItem {
   created_at: string;
 }
 
+interface RoutineItem {
+  id: string;
+  user_id: string;
+  user_name?: string;
+  routine_date: string;
+  summary: string;
+  hours_worked: number;
+  created_at: string;
+}
+
+interface LeaveItem {
+  id: string;
+  user_id: string;
+  user_name?: string;
+  leave_type: string;
+  start_date: string;
+  end_date: string;
+  reason: string;
+  status: string;
+  reviewed_by_name?: string;
+  created_at: string;
+}
+
 export default function StaffAndTasks({
   initialSection = "staff",
 }: {
-  initialSection?: "staff" | "roles" | "attendance" | "tasks" | "memos";
+  initialSection?: "staff" | "roles" | "attendance" | "routines" | "leave" | "tasks" | "memos";
 }) {
   const { currentUser } = usePortalContext();
   const [tab, setTab] = useState(initialSection);
@@ -92,6 +119,8 @@ export default function StaffAndTasks({
   const [selectedRoleId, setSelectedRoleId] = useState("");
   const [newRoleName, setNewRoleName] = useState("");
   const [attendance, setAttendance] = useState<AttendanceItem[]>([]);
+  const [routines, setRoutines] = useState<RoutineItem[]>([]);
+  const [leaves, setLeaves] = useState<LeaveItem[]>([]);
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [memos, setMemos] = useState<MemoItem[]>([]);
   const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(
@@ -107,6 +136,21 @@ export default function StaffAndTasks({
     department: "Sales & Marketing",
     role_id: "",
     referral_code: "",
+    salary_monthly: "",
+    employment_type: "Full-Time",
+  });
+
+  const [newRoutine, setNewRoutine] = useState({
+    routine_date: new Date().toISOString().slice(0, 10),
+    hours_worked: "8",
+    summary: "",
+  });
+
+  const [newLeave, setNewLeave] = useState({
+    leave_type: "Annual Leave",
+    start_date: new Date().toISOString().slice(0, 10),
+    end_date: new Date().toISOString().slice(0, 10),
+    reason: "",
   });
 
   const [newTask, setNewTask] = useState({
@@ -130,6 +174,8 @@ export default function StaffAndTasks({
     department: "",
     role_id: "",
     referral_code: "",
+    salary_monthly: "",
+    employment_type: "Full-Time",
     is_active: true,
   });
 
@@ -141,6 +187,8 @@ export default function StaffAndTasks({
       department: s.department || "",
       role_id: s.role_id || "",
       referral_code: s.referral_code || "",
+      salary_monthly: s.salary_monthly != null ? String(s.salary_monthly) : "",
+      employment_type: s.employment_type || "Full-Time",
       is_active: s.is_active,
     });
   };
@@ -157,6 +205,8 @@ export default function StaffAndTasks({
           department: editStaffForm.department || null,
           role_id: editStaffForm.role_id || null,
           referral_code: editStaffForm.referral_code || null,
+          salary_monthly: editStaffForm.salary_monthly ? Number(editStaffForm.salary_monthly) : null,
+          employment_type: editStaffForm.employment_type || "Full-Time",
           is_active: editStaffForm.is_active,
         }),
       });
@@ -179,11 +229,13 @@ export default function StaffAndTasks({
 
   const loadAll = async () => {
     try {
-      const [st, rl, pk, att, tsk, mem] = await Promise.all([
+      const [st, rl, pk, att, rt, lv, tsk, mem] = await Promise.all([
         apiFetch("/staff/"),
         apiFetch("/roles/"),
         apiFetch("/roles/permission-keys"),
         apiFetch("/staff/attendance"),
+        apiFetch("/staff/routines/list"),
+        apiFetch("/staff/leave/list"),
         apiFetch("/tasks/"),
         apiFetch("/staff/memos/list"),
       ]);
@@ -193,6 +245,8 @@ export default function StaffAndTasks({
       setPermGroups(pk?.groups || []);
       if (rl?.[0]?.id && !selectedRoleId) setSelectedRoleId(rl[0].id);
       setAttendance(att || []);
+      setRoutines(rt || []);
+      setLeaves(lv || []);
       setTasks(tsk || []);
       setMemos(mem || []);
     } catch {
@@ -218,6 +272,13 @@ export default function StaffAndTasks({
     "admin_manager",
     "director",
     "can_manage_accounts"
+  );
+  const canReviewLeave = hasUserPermission(
+    currentUser,
+    "admin_manager",
+    "director",
+    "human_resources",
+    "head_of_department"
   );
   const actorRank = getRoleRank(currentUser?.role_name, currentUser?.permissions);
   const assignableRoles = roles.filter((r) => {
@@ -354,6 +415,8 @@ export default function StaffAndTasks({
           ...newStaff,
           role_id: newStaff.role_id || null,
           referral_code: newStaff.referral_code || null,
+          salary_monthly: newStaff.salary_monthly ? Number(newStaff.salary_monthly) : null,
+          employment_type: newStaff.employment_type || "Full-Time",
         }),
       });
       notify("ok", "Staff member created");
@@ -365,10 +428,59 @@ export default function StaffAndTasks({
         department: "Sales & Marketing",
         role_id: "",
         referral_code: "",
+        salary_monthly: "",
+        employment_type: "Full-Time",
       });
       await loadAll();
     } catch (e: unknown) {
       notify("err", e instanceof Error ? e.message : "Create staff failed");
+    }
+  };
+
+  const handleLogRoutine = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiFetch("/staff/routines", {
+        method: "POST",
+        body: JSON.stringify({
+          routine_date: newRoutine.routine_date,
+          hours_worked: Number(newRoutine.hours_worked) || 8,
+          summary: newRoutine.summary,
+        }),
+      });
+      notify("ok", "Daily routine logged");
+      setNewRoutine({ ...newRoutine, summary: "" });
+      await loadAll();
+    } catch (e: unknown) {
+      notify("err", e instanceof Error ? e.message : "Failed to log routine");
+    }
+  };
+
+  const handleRequestLeave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiFetch("/staff/leave", {
+        method: "POST",
+        body: JSON.stringify(newLeave),
+      });
+      notify("ok", "Leave request submitted");
+      setNewLeave({ ...newLeave, reason: "" });
+      await loadAll();
+    } catch (e: unknown) {
+      notify("err", e instanceof Error ? e.message : "Failed to submit leave request");
+    }
+  };
+
+  const handleReviewLeave = async (id: string, status: "approved" | "rejected") => {
+    try {
+      await apiFetch(`/staff/leave/${id}/review`, {
+        method: "PATCH",
+        body: JSON.stringify({ status }),
+      });
+      notify("ok", `Leave request ${status}`);
+      await loadAll();
+    } catch (e: unknown) {
+      notify("err", e instanceof Error ? e.message : "Failed to review leave");
     }
   };
 
@@ -473,6 +585,8 @@ export default function StaffAndTasks({
           { id: "staff", label: `Staff (${staff.length})`, icon: UserCheck },
           { id: "roles", label: "Role Matrix (25+ Permissions)", icon: Shield },
           { id: "attendance", label: "Attendance", icon: Clock },
+          { id: "routines", label: `Daily Routines (${routines.length})`, icon: BookOpenCheck },
+          { id: "leave", label: `Leave Manager (${leaves.length})`, icon: CalendarOff },
           { id: "tasks", label: `Tasks (${tasks.length})`, icon: ClipboardList },
           { id: "memos", label: `Memos (${memos.length})`, icon: MessageSquare },
         ].map((t) => (
@@ -571,6 +685,28 @@ export default function StaffAndTasks({
               }
               className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
             />
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="number"
+                placeholder="Salary (₦/mo)"
+                value={newStaff.salary_monthly}
+                onChange={(e) =>
+                  setNewStaff({ ...newStaff, salary_monthly: e.target.value })
+                }
+                className="px-3 py-2 text-xs border border-border-light rounded-lg"
+              />
+              <select
+                value={newStaff.employment_type}
+                onChange={(e) =>
+                  setNewStaff({ ...newStaff, employment_type: e.target.value })
+                }
+                className="px-3 py-2 text-xs border border-border-light rounded-lg bg-canvas"
+              >
+                <option value="Full-Time">Full-Time</option>
+                <option value="Contract">Contract</option>
+                <option value="Commission Only">Commission Only</option>
+              </select>
+            </div>
             <button
               type="submit"
               className="w-full py-2.5 text-sm font-medium bg-purple-brand text-white rounded-lg"
@@ -635,6 +771,22 @@ export default function StaffAndTasks({
                     onChange={(e) => setEditStaffForm({ ...editStaffForm, referral_code: e.target.value })}
                     className="px-3 py-1.5 border border-border-light rounded-lg bg-canvas"
                   />
+                  <input
+                    type="number"
+                    placeholder="Monthly Salary (₦)"
+                    value={editStaffForm.salary_monthly}
+                    onChange={(e) => setEditStaffForm({ ...editStaffForm, salary_monthly: e.target.value })}
+                    className="px-3 py-1.5 border border-border-light rounded-lg bg-canvas"
+                  />
+                  <select
+                    value={editStaffForm.employment_type}
+                    onChange={(e) => setEditStaffForm({ ...editStaffForm, employment_type: e.target.value })}
+                    className="px-3 py-1.5 border border-border-light rounded-lg bg-canvas"
+                  >
+                    <option value="Full-Time">Full-Time</option>
+                    <option value="Contract">Contract</option>
+                    <option value="Commission Only">Commission Only</option>
+                  </select>
                   <label className="inline-flex items-center gap-2 text-xs text-charcoal px-2">
                     <input
                       type="checkbox"
@@ -683,7 +835,11 @@ export default function StaffAndTasks({
                       </p>
                     </td>
                     <td className="px-4 py-3 text-xs text-charcoal-muted">
-                      {s.department || "—"}
+                      <p>{s.department || "—"}</p>
+                      <p className="text-[10px] text-charcoal-faint">
+                        {s.employment_type || "Full-Time"}
+                        {s.salary_monthly ? ` · ${fmtNgn(s.salary_monthly)}/mo` : ""}
+                      </p>
                     </td>
                     <td className="px-4 py-3 text-xs font-medium text-purple-brand">
                       {s.role_name || "Unassigned"}
@@ -1017,6 +1173,227 @@ export default function StaffAndTasks({
                           >
                             Clock Out
                           </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Daily Routines */}
+      {tab === "routines" && (
+        <div className="grid lg:grid-cols-12 gap-6">
+          <form
+            onSubmit={handleLogRoutine}
+            className="lg:col-span-4 bg-canvas rounded-xl border border-border-light p-5 space-y-3 self-start"
+          >
+            <h3 className="text-sm font-semibold text-charcoal">Log Daily Routine</h3>
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="date"
+                required
+                value={newRoutine.routine_date}
+                onChange={(e) =>
+                  setNewRoutine({ ...newRoutine, routine_date: e.target.value })
+                }
+                className="px-3 py-2 text-xs border border-border-light rounded-lg"
+              />
+              <input
+                type="number"
+                step="0.5"
+                min="0.5"
+                max="24"
+                placeholder="Hours"
+                value={newRoutine.hours_worked}
+                onChange={(e) =>
+                  setNewRoutine({ ...newRoutine, hours_worked: e.target.value })
+                }
+                className="px-3 py-2 text-xs border border-border-light rounded-lg"
+              />
+            </div>
+            <textarea
+              required
+              rows={4}
+              placeholder="Summarize daily activities, site visits, or follow-ups completed..."
+              value={newRoutine.summary}
+              onChange={(e) =>
+                setNewRoutine({ ...newRoutine, summary: e.target.value })
+              }
+              className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
+            />
+            <button
+              type="submit"
+              className="w-full py-2.5 text-sm font-medium bg-purple-brand text-white rounded-lg"
+            >
+              Submit Routine Log
+            </button>
+          </form>
+
+          <div className="lg:col-span-8 bg-canvas rounded-xl border border-border-light divide-y divide-border-faint">
+            {routines.length === 0 ? (
+              <p className="p-8 text-center text-sm text-charcoal-muted">
+                No daily routine logs submitted yet.
+              </p>
+            ) : (
+              routines.map((rt) => (
+                <div key={rt.id} className="p-4 flex items-start justify-between gap-4">
+                  <div>
+                    <p className="text-sm font-semibold text-charcoal">
+                      {rt.user_name || "Staff"}{" "}
+                      <span className="text-xs font-normal text-charcoal-muted">
+                        · {rt.routine_date} · {rt.hours_worked}h
+                      </span>
+                    </p>
+                    <p className="text-xs text-charcoal-muted mt-1 leading-relaxed">
+                      {rt.summary}
+                    </p>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Leave Manager */}
+      {tab === "leave" && (
+        <div className="grid lg:grid-cols-12 gap-6">
+          <form
+            onSubmit={handleRequestLeave}
+            className="lg:col-span-4 bg-canvas rounded-xl border border-border-light p-5 space-y-3 self-start"
+          >
+            <h3 className="text-sm font-semibold text-charcoal">Request Leave</h3>
+            <select
+              value={newLeave.leave_type}
+              onChange={(e) =>
+                setNewLeave({ ...newLeave, leave_type: e.target.value })
+              }
+              className="w-full px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+            >
+              <option value="Annual Leave">Annual Leave</option>
+              <option value="Sick Leave">Sick Leave</option>
+              <option value="Casual Leave">Casual Leave</option>
+              <option value="Compassionate Leave">Compassionate Leave</option>
+              <option value="Unpaid Leave">Unpaid Leave</option>
+            </select>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-[10px] text-charcoal-faint mb-1">Start Date</label>
+                <input
+                  type="date"
+                  required
+                  value={newLeave.start_date}
+                  onChange={(e) =>
+                    setNewLeave({ ...newLeave, start_date: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-xs border border-border-light rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] text-charcoal-faint mb-1">End Date</label>
+                <input
+                  type="date"
+                  required
+                  value={newLeave.end_date}
+                  onChange={(e) =>
+                    setNewLeave({ ...newLeave, end_date: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-xs border border-border-light rounded-lg"
+                />
+              </div>
+            </div>
+            <textarea
+              required
+              rows={3}
+              placeholder="Reason for leave..."
+              value={newLeave.reason}
+              onChange={(e) =>
+                setNewLeave({ ...newLeave, reason: e.target.value })
+              }
+              className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
+            />
+            <button
+              type="submit"
+              className="w-full py-2.5 text-sm font-medium bg-purple-brand text-white rounded-lg"
+            >
+              Submit Leave Request
+            </button>
+          </form>
+
+          <div className="lg:col-span-8 bg-canvas rounded-xl border border-border-light overflow-hidden">
+            <table className="w-full text-sm">
+              <thead className="bg-canvas-subtle border-b border-border-faint">
+                <tr>
+                  {["Staff", "Type & Dates", "Reason", "Status", ""].map((h) => (
+                    <th
+                      key={h}
+                      className="text-left text-[11px] uppercase tracking-wider text-charcoal-faint font-semibold px-4 py-3"
+                    >
+                      {h}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {leaves.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-8 text-center text-charcoal-muted">
+                      No leave requests yet.
+                    </td>
+                  </tr>
+                ) : (
+                  leaves.map((lv) => (
+                    <tr key={lv.id} className="border-b border-border-faint last:border-0">
+                      <td className="px-4 py-3 text-xs font-medium text-charcoal">
+                        {lv.user_name || "Staff"}
+                      </td>
+                      <td className="px-4 py-3 text-xs">
+                        <p className="font-medium">{lv.leave_type}</p>
+                        <p className="text-[11px] text-charcoal-faint">
+                          {lv.start_date} → {lv.end_date}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3 text-xs text-charcoal-muted max-w-xs">
+                        {lv.reason}
+                      </td>
+                      <td className="px-4 py-3 text-xs">
+                        <span
+                          className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-medium capitalize ${
+                            lv.status === "approved"
+                              ? "bg-green-stat/10 text-green-stat"
+                              : lv.status === "rejected"
+                              ? "bg-red-stat/10 text-red-stat"
+                              : "bg-amber-stat/15 text-amber-stat"
+                          }`}
+                        >
+                          {lv.status}
+                        </span>
+                        {lv.reviewed_by_name && (
+                          <p className="text-[10px] text-charcoal-faint mt-0.5">
+                            by {lv.reviewed_by_name}
+                          </p>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        {lv.status === "pending" && canReviewLeave && (
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              onClick={() => handleReviewLeave(lv.id, "approved")}
+                              className="px-2 py-1 text-[11px] font-medium bg-green-stat/10 text-green-stat rounded hover:bg-green-stat hover:text-white"
+                            >
+                              Approve
+                            </button>
+                            <button
+                              onClick={() => handleReviewLeave(lv.id, "rejected")}
+                              className="px-2 py-1 text-[11px] font-medium bg-red-stat/10 text-red-stat rounded hover:bg-red-stat hover:text-white"
+                            >
+                              Reject
+                            </button>
+                          </div>
                         )}
                       </td>
                     </tr>

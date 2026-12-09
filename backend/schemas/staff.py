@@ -16,6 +16,8 @@ class StaffCreate(BaseModel):
     referred_by_id: Optional[UUID] = None
     identities: Optional[List[str]] = None
     dob: Optional[str] = None
+    salary_monthly: Optional[float] = None
+    employment_type: Optional[str] = "Full-Time"
 
 
 class StaffUpdate(BaseModel):
@@ -28,6 +30,8 @@ class StaffUpdate(BaseModel):
     referral_code: Optional[str] = None
     identities: Optional[List[str]] = None
     dob: Optional[str] = None
+    salary_monthly: Optional[float] = None
+    employment_type: Optional[str] = None
     is_active: Optional[bool] = None
 
 
@@ -42,6 +46,8 @@ class StaffResponse(BaseModel):
     department: Optional[str] = None
     identities: Optional[List[str]] = None
     dob: Optional[str] = None
+    salary_monthly: Optional[float] = None
+    employment_type: Optional[str] = None
     is_active: bool
     role_id: Optional[UUID] = None
     referral_code: Optional[str] = None
@@ -84,4 +90,48 @@ class MemoResponse(BaseModel):
     subject: str
     body: str
     is_read: bool
+    created_at: datetime
+
+
+class RoutineCreate(BaseModel):
+    routine_date: str
+    summary: str
+    hours_worked: float = 8.0
+
+
+class RoutineResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    user_id: UUID
+    user_name: Optional[str] = None
+    routine_date: str
+    summary: str
+    hours_worked: float
+    created_at: datetime
+
+
+class LeaveCreate(BaseModel):
+    leave_type: str = "Annual Leave"
+    start_date: str
+    end_date: str
+    reason: str
+
+
+class LeaveReview(BaseModel):
+    status: str
+
+
+class LeaveResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    user_id: UUID
+    user_name: Optional[str] = None
+    leave_type: str
+    start_date: str
+    end_date: str
+    reason: str
+    status: str
+    reviewed_by_name: Optional[str] = None
     created_at: datetime

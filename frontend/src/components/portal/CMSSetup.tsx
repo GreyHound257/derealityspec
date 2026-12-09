@@ -14,6 +14,8 @@ import {
   HardDrive,
   Upload,
   ExternalLink,
+  Newspaper,
+  Images,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 
@@ -55,9 +57,19 @@ interface CmsPage {
   submissions: { name: string; email: string; submitted_at: string }[];
 }
 
+interface CmsPost {
+  id: string;
+  title: string;
+  slug: string;
+  summary: string;
+  content_html: string;
+  cover_image_url?: string;
+  is_published: boolean;
+}
+
 export default function CMSSetup() {
   const [activeTab, setActiveTab] = useState<
-    "general" | "pages" | "notifications" | "storage"
+    "general" | "pages" | "blog" | "sliders-team" | "notifications" | "storage"
   >("general");
   const [driveStatus, setDriveStatus] = useState<{
     mode: string;
@@ -79,6 +91,8 @@ export default function CMSSetup() {
     hero_title: "Secure Your Land Today",
     hero_subtitle: "",
     about_html: "",
+    sliders_json: [] as { title: string; subtitle?: string; image_url: string }[],
+    management_json: [] as { name: string; role: string; bio?: string; image_url?: string }[],
     notification_prefs: {
       email_on_new_sale: true,
       email_payment_reminder: true,
@@ -87,6 +101,25 @@ export default function CMSSetup() {
     } as Record<string, boolean>,
   });
   const [pages, setPages] = useState<CmsPage[]>([]);
+  const [posts, setPosts] = useState<CmsPost[]>([]);
+  const [newPost, setNewPost] = useState({
+    title: "",
+    slug: "",
+    summary: "",
+    content_html: "",
+    cover_image_url: "",
+  });
+  const [newSlider, setNewSlider] = useState({
+    title: "",
+    subtitle: "",
+    image_url: "/images/hero-estate.jpg",
+  });
+  const [newLeader, setNewLeader] = useState({
+    name: "",
+    role: "",
+    bio: "",
+    image_url: "",
+  });
   const [newPage, setNewPage] = useState({
     title: "",
     slug: "",
@@ -179,14 +212,16 @@ export default function CMSSetup() {
 
   const loadAll = async () => {
     try {
-      const [s, p, st, df] = await Promise.all([
+      const [s, p, bp, st, df] = await Promise.all([
         apiFetch("/cms/settings"),
         apiFetch("/cms/pages"),
+        apiFetch("/cms/posts"),
         apiFetch("/storage/status"),
         apiFetch("/storage/drive/files"),
       ]);
       if (s) setSettings((prev) => ({ ...prev, ...s }));
       setPages(p || []);
+      setPosts(bp || []);
       if (st) setDriveStatus(st);
       if (df?.files) setDriveFiles(df.files);
     } catch {
@@ -232,6 +267,39 @@ export default function CMSSetup() {
     }
   };
 
+  const handleCreatePost = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiFetch("/cms/posts", {
+        method: "POST",
+        body: JSON.stringify({
+          title: newPost.title,
+          slug:
+            newPost.slug ||
+            newPost.title
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, "-")
+              .replace(/(^-|-$)/g, ""),
+          summary: newPost.summary,
+          content_html: newPost.content_html,
+          cover_image_url: newPost.cover_image_url || null,
+          is_published: true,
+        }),
+      });
+      notify("ok", "Blog article published");
+      setNewPost({
+        title: "",
+        slug: "",
+        summary: "",
+        content_html: "",
+        cover_image_url: "",
+      });
+      await loadAll();
+    } catch (e: unknown) {
+      notify("err", e instanceof Error ? e.message : "Failed to publish article");
+    }
+  };
+
   return (
     <div className="max-w-5xl mx-auto space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -264,10 +332,12 @@ export default function CMSSetup() {
         </div>
       )}
 
-      <div className="flex gap-2 border-b border-border-light">
+      <div className="flex flex-wrap gap-2 border-b border-border-light">
         {[
           { id: "general", label: "Company & Hero Copy", icon: Globe },
           { id: "pages", label: `Custom Pages (${pages.length})`, icon: FileText },
+          { id: "blog", label: `Blog & Articles (${posts.length})`, icon: Newspaper },
+          { id: "sliders-team", label: "Sliders & Management", icon: Images },
           { id: "notifications", label: "Email Triggers", icon: Bell },
           { id: "storage", label: "Storage (Google Drive)", icon: HardDrive },
         ].map((t) => (
@@ -525,7 +595,40 @@ export default function CMSSetup() {
             },
           ].map((item) => {
             const enabled = Boolean(settings.notification_prefs?.[item.key]);
-            return (
+            const handleCreatePost = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiFetch("/cms/posts", {
+        method: "POST",
+        body: JSON.stringify({
+          title: newPost.title,
+          slug:
+            newPost.slug ||
+            newPost.title
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, "-")
+              .replace(/(^-|-$)/g, ""),
+          summary: newPost.summary,
+          content_html: newPost.content_html,
+          cover_image_url: newPost.cover_image_url || null,
+          is_published: true,
+        }),
+      });
+      notify("ok", "Blog article published");
+      setNewPost({
+        title: "",
+        slug: "",
+        summary: "",
+        content_html: "",
+        cover_image_url: "",
+      });
+      await loadAll();
+    } catch (e: unknown) {
+      notify("err", e instanceof Error ? e.message : "Failed to publish article");
+    }
+  };
+
+  return (
               <div
                 key={item.key}
                 className="flex items-center justify-between p-4 bg-canvas-subtle rounded-lg border border-border-faint"
@@ -555,6 +658,281 @@ export default function CMSSetup() {
               </div>
             );
           })}
+        </div>
+      )}
+
+      {activeTab === "blog" && (
+        <div className="space-y-5">
+          <form
+            onSubmit={handleCreatePost}
+            className="bg-canvas rounded-xl border border-border-light p-5 space-y-3"
+          >
+            <h4 className="text-sm font-semibold text-charcoal flex items-center gap-2">
+              <Plus size={14} /> Publish Blog Article (SEO)
+            </h4>
+            <div className="grid sm:grid-cols-3 gap-3">
+              <input
+                required
+                placeholder="Article Title *"
+                value={newPost.title}
+                onChange={(e) => setNewPost({ ...newPost, title: e.target.value })}
+                className="px-3 py-2 text-sm border border-border-light rounded-lg"
+              />
+              <input
+                placeholder="URL Slug (auto-generated if blank)"
+                value={newPost.slug}
+                onChange={(e) => setNewPost({ ...newPost, slug: e.target.value })}
+                className="px-3 py-2 text-sm border border-border-light rounded-lg font-mono"
+              />
+              <input
+                placeholder="Cover Image URL (optional)"
+                value={newPost.cover_image_url}
+                onChange={(e) =>
+                  setNewPost({ ...newPost, cover_image_url: e.target.value })
+                }
+                className="px-3 py-2 text-sm border border-border-light rounded-lg"
+              />
+            </div>
+            <input
+              placeholder="Short SEO Summary / Excerpt"
+              value={newPost.summary}
+              onChange={(e) => setNewPost({ ...newPost, summary: e.target.value })}
+              className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
+            />
+            <textarea
+              required
+              rows={4}
+              placeholder="Full article content (supports HTML)..."
+              value={newPost.content_html}
+              onChange={(e) =>
+                setNewPost({ ...newPost, content_html: e.target.value })
+              }
+              className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
+            />
+            <button
+              type="submit"
+              className="px-4 py-2 text-xs font-medium bg-purple-brand text-white rounded-lg"
+            >
+              Publish Article
+            </button>
+          </form>
+
+          <div className="bg-canvas rounded-xl border border-border-light divide-y divide-border-faint">
+            {posts.length === 0 ? (
+              <p className="p-8 text-center text-sm text-charcoal-muted">
+                No blog articles published yet.
+              </p>
+            ) : (
+              posts.map((post) => (
+                <div
+                  key={post.id}
+                  className="p-4 flex flex-wrap items-center justify-between gap-3"
+                >
+                  <div>
+                    <p className="text-sm font-semibold text-charcoal">
+                      {post.title}
+                    </p>
+                    <p className="text-xs font-mono text-purple-brand">
+                      /blog/{post.slug}
+                    </p>
+                    {post.summary && (
+                      <p className="text-xs text-charcoal-muted mt-0.5">
+                        {post.summary}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await apiFetch(`/cms/posts/${post.id}`, {
+                          method: "PATCH",
+                          body: JSON.stringify({ is_published: !post.is_published }),
+                        });
+                        loadAll();
+                      }}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-medium ${
+                        post.is_published
+                          ? "bg-green-stat/10 text-green-stat"
+                          : "bg-canvas-subtle text-charcoal-muted"
+                      }`}
+                    >
+                      {post.is_published ? "Published" : "Draft"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await apiFetch(`/cms/posts/${post.id}`, {
+                          method: "DELETE",
+                        });
+                        loadAll();
+                      }}
+                      className="text-charcoal-faint hover:text-red-stat"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {activeTab === "sliders-team" && (
+        <div className="grid lg:grid-cols-2 gap-6">
+          {/* Hero Sliders */}
+          <div className="bg-canvas rounded-xl border border-border-light p-5 space-y-4">
+            <h4 className="text-sm font-semibold text-charcoal">
+              Hero Image Sliders ({settings.sliders_json?.length || 0})
+            </h4>
+            <div className="space-y-2">
+              <input
+                placeholder="Slide Title *"
+                value={newSlider.title}
+                onChange={(e) =>
+                  setNewSlider({ ...newSlider, title: e.target.value })
+                }
+                className="w-full px-3 py-2 text-xs border border-border-light rounded-lg"
+              />
+              <input
+                placeholder="Subtitle (optional)"
+                value={newSlider.subtitle}
+                onChange={(e) =>
+                  setNewSlider({ ...newSlider, subtitle: e.target.value })
+                }
+                className="w-full px-3 py-2 text-xs border border-border-light rounded-lg"
+              />
+              <input
+                placeholder="Image URL (e.g. /images/hero-estate.jpg)"
+                value={newSlider.image_url}
+                onChange={(e) =>
+                  setNewSlider({ ...newSlider, image_url: e.target.value })
+                }
+                className="w-full px-3 py-2 text-xs border border-border-light rounded-lg"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  if (!newSlider.title.trim() || !newSlider.image_url.trim()) return;
+                  setSettings((prev) => ({
+                    ...prev,
+                    sliders_json: [...(prev.sliders_json || []), { ...newSlider }],
+                  }));
+                  setNewSlider({
+                    title: "",
+                    subtitle: "",
+                    image_url: "/images/hero-estate.jpg",
+                  });
+                }}
+                className="px-3 py-1.5 text-xs font-medium bg-purple-soft text-purple-brand rounded-lg"
+              >
+                + Add Slide (Click Save Changes Above)
+              </button>
+            </div>
+            <div className="divide-y divide-border-faint">
+              {(settings.sliders_json || []).map((sl, idx) => (
+                <div key={idx} className="py-2 flex items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <p className="font-medium text-charcoal truncate">{sl.title}</p>
+                    <p className="text-[11px] text-charcoal-faint truncate">{sl.image_url}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSettings((prev) => ({
+                        ...prev,
+                        sliders_json: (prev.sliders_json || []).filter((_, i) => i !== idx),
+                      }))
+                    }
+                    className="text-charcoal-faint hover:text-red-stat"
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Management Team */}
+          <div className="bg-canvas rounded-xl border border-border-light p-5 space-y-4">
+            <h4 className="text-sm font-semibold text-charcoal">
+              Management Team ({settings.management_json?.length || 0})
+            </h4>
+            <div className="space-y-2">
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  placeholder="Full Name *"
+                  value={newLeader.name}
+                  onChange={(e) =>
+                    setNewLeader({ ...newLeader, name: e.target.value })
+                  }
+                  className="px-3 py-2 text-xs border border-border-light rounded-lg"
+                />
+                <input
+                  placeholder="Title / Role (e.g. MD / CEO) *"
+                  value={newLeader.role}
+                  onChange={(e) =>
+                    setNewLeader({ ...newLeader, role: e.target.value })
+                  }
+                  className="px-3 py-2 text-xs border border-border-light rounded-lg"
+                />
+              </div>
+              <input
+                placeholder="Photo URL (optional)"
+                value={newLeader.image_url}
+                onChange={(e) =>
+                  setNewLeader({ ...newLeader, image_url: e.target.value })
+                }
+                className="w-full px-3 py-2 text-xs border border-border-light rounded-lg"
+              />
+              <textarea
+                rows={2}
+                placeholder="Short executive bio..."
+                value={newLeader.bio}
+                onChange={(e) =>
+                  setNewLeader({ ...newLeader, bio: e.target.value })
+                }
+                className="w-full px-3 py-2 text-xs border border-border-light rounded-lg"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  if (!newLeader.name.trim() || !newLeader.role.trim()) return;
+                  setSettings((prev) => ({
+                    ...prev,
+                    management_json: [...(prev.management_json || []), { ...newLeader }],
+                  }));
+                  setNewLeader({ name: "", role: "", bio: "", image_url: "" });
+                }}
+                className="px-3 py-1.5 text-xs font-medium bg-purple-soft text-purple-brand rounded-lg"
+              >
+                + Add Executive (Click Save Changes Above)
+              </button>
+            </div>
+            <div className="divide-y divide-border-faint">
+              {(settings.management_json || []).map((m, idx) => (
+                <div key={idx} className="py-2 flex items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <p className="font-medium text-charcoal truncate">{m.name}</p>
+                    <p className="text-[11px] text-purple-brand truncate">{m.role}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSettings((prev) => ({
+                        ...prev,
+                        management_json: (prev.management_json || []).filter((_, i) => i !== idx),
+                      }))
+                    }
+                    className="text-charcoal-faint hover:text-red-stat"
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
         </div>
       )}
 

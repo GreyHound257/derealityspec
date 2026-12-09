@@ -9,6 +9,7 @@ from core.database import get_db
 from core.security import get_current_user
 from core.config import UPLOAD_DIR
 from core.gdrive import try_upload_bytes_to_drive
+from core.svg_tools import minify_svg, digitize_raster_to_svg
 from core.audit import log_audit
 from models.all import (
     Estate,
@@ -403,7 +404,7 @@ async def preview_estate_svg(
         raise HTTPException(status_code=404, detail="Estate not found")
 
     raw = await file.read()
-    svg_text = raw.decode("utf-8", errors="ignore")
+    svg_text = minify_svg(raw.decode("utf-8", errors="ignore"))
     if "<svg" not in svg_text.lower():
         raise HTTPException(status_code=400, detail="Uploaded file must be a valid SVG")
 
@@ -419,6 +420,49 @@ async def preview_estate_svg(
     return {
         "estate_id": str(estate.id),
         "estate_name": estate.name,
+        "detected_count": len(detected),
+        "streets": streets,
+        "sample_plots": detected[:8],
+        "existing_plots_count": len(estate.plots),
+        "existing_payments_count": payments_count,
+        "requires_confirmation": len(estate.plots) > 0,
+    }
+
+
+@router.post("/{estate_id}/svg/digitize")
+async def digitize_estate_blueprint(
+    estate_id: UUID,
+    file: UploadFile = File(...),
+    prefix: str = Form("Plot"),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Computer-vision (OpenCV) conversion of PNG/JPG survey layouts into tagged interactive SVG plots."""
+    estate = await _reload_estate(db, estate_id)
+    if not estate:
+        raise HTTPException(status_code=404, detail="Estate not found")
+
+    raw = await file.read()
+    try:
+        cv_result = digitize_raster_to_svg(raw, prefix=prefix)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+
+    detected = _parse_svg_plots(cv_result["svg_text"])
+    streets = sorted({p["street_name"] for p in detected if p.get("street_name")})
+
+    plot_ids = [p.id for p in estate.plots]
+    payments_count = 0
+    if plot_ids:
+        pay_res = await db.execute(select(Payment.id).where(Payment.plot_id.in_(plot_ids)))
+        payments_count = len(pay_res.all())
+
+    return {
+        "estate_id": str(estate.id),
+        "estate_name": estate.name,
+        "svg_text": cv_result["svg_text"],
         "detected_count": len(detected),
         "streets": streets,
         "sample_plots": detected[:8],
@@ -445,7 +489,7 @@ async def upload_estate_svg(
         raise HTTPException(status_code=404, detail="Estate not found")
 
     raw = await file.read()
-    svg_text = raw.decode("utf-8", errors="ignore")
+    svg_text = minify_svg(raw.decode("utf-8", errors="ignore"))
     if "<svg" not in svg_text.lower():
         raise HTTPException(status_code=400, detail="Uploaded file must be a valid SVG")
 
@@ -496,14 +540,15 @@ async def upload_estate_svg(
     await db.flush()
     await _sync_estate_land_size(db, estate_id)
     safe_name = f"{estate.name.replace(' ', '_')}-masterplan.svg"
+    svg_bytes = svg_text.encode("utf-8")
     meta, drive_warning = try_upload_bytes_to_drive(
-        raw,
+        svg_bytes,
         safe_name,
         "image/svg+xml",
         subfolder="estates",
     )
     if not meta:
-        (UPLOAD_DIR / "estates" / safe_name).write_bytes(raw)
+        (UPLOAD_DIR / "estates" / safe_name).write_bytes(svg_bytes)
 
     await log_audit(
         db,

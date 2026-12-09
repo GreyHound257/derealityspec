@@ -359,6 +359,8 @@ export default function EstatesManager() {
     existing_plots_count: number;
     existing_payments_count: number;
     requires_confirmation: boolean;
+    digitizedFromImage?: boolean;
+    previewSvgText?: string;
   } | null>(null);
   const [svgDefaults, setSvgDefaults] = useState({
     size_sqm: "500",
@@ -369,16 +371,40 @@ export default function EstatesManager() {
 
   const handleSvgSelect = async (file: File) => {
     if (!selectedEstate) return;
+    const isRaster =
+      /\.(png|jpg|jpeg|webp)$/i.test(file.name) ||
+      /^image\/(png|jpeg|webp)$/i.test(file.type);
     const fd = new FormData();
     fd.append("file", file);
+    if (isRaster) {
+      fd.append("prefix", "Plot");
+    }
     try {
-      const preview = await apiFetch(`/estates/${selectedEstate.id}/svg/preview`, {
+      const endpoint = isRaster
+        ? `/estates/${selectedEstate.id}/svg/digitize`
+        : `/estates/${selectedEstate.id}/svg/preview`;
+      const preview = await apiFetch(endpoint, {
         method: "POST",
         body: fd,
       });
-      setSvgPending({ file, ...preview });
+      let targetFile = file;
+      if (isRaster && preview?.svg_text) {
+        const baseName = file.name.replace(/\.[^.]+$/, "");
+        targetFile = new File([preview.svg_text], `${baseName}-digitized.svg`, {
+          type: "image/svg+xml",
+        });
+      }
+      setSvgPending({
+        file: targetFile,
+        ...preview,
+        digitizedFromImage: isRaster,
+        previewSvgText: preview?.svg_text,
+      });
     } catch (e: unknown) {
-      notify("err", e instanceof Error ? e.message : "Could not inspect SVG file");
+      notify(
+        "err",
+        e instanceof Error ? e.message : "Could not inspect layout file"
+      );
     }
   };
 
@@ -1662,10 +1688,10 @@ export default function EstatesManager() {
                       </div>
                       <label className="mt-3 inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium border border-border-light rounded-lg bg-canvas cursor-pointer hover:bg-canvas-subtle">
                         <Upload size={13} />
-                        Upload .SVG File
+                        Upload .SVG or .PNG/.JPG (CV Trace)
                         <input
                           type="file"
-                          accept=".svg,image/svg+xml"
+                          accept=".svg,image/svg+xml,.png,.jpg,.jpeg,.webp"
                           className="hidden"
                           onClick={(e) => {
                             (e.target as HTMLInputElement).value = "";
@@ -1691,7 +1717,13 @@ export default function EstatesManager() {
                             Confirm SVG Master Plan Import &amp; Plot Overwrite
                           </h4>
                           <p className="text-xs text-charcoal-muted mt-1">
-                            File: <strong>{svgPending.file.name}</strong> · Detected{" "}
+                            File: <strong>{svgPending.file.name}</strong>
+                            {svgPending.digitizedFromImage && (
+                              <span className="ml-1.5 px-1.5 py-0.5 rounded bg-purple-soft text-purple-brand font-semibold">
+                                OpenCV Traced
+                              </span>
+                            )}{" "}
+                            · Detected{" "}
                             <strong>{svgPending.detected_count}</strong> interactive plot shape(s)
                             {svgPending.streets.length > 0
                               ? ` across ${svgPending.streets.length} block(s): ${svgPending.streets.join(", ")}`
@@ -1707,6 +1739,18 @@ export default function EstatesManager() {
                           Cancel
                         </button>
                       </div>
+
+                      {svgPending.previewSvgText && (
+                        <div className="p-3 rounded-lg bg-canvas border border-border-light max-h-56 overflow-hidden">
+                          <p className="text-[11px] text-charcoal-muted mb-1.5 font-medium">
+                            CV Vectorized Layout Preview:
+                          </p>
+                          <div
+                            className="w-full h-44 flex items-center justify-center [&>svg]:max-h-44 [&>svg]:w-auto"
+                            dangerouslySetInnerHTML={{ __html: svgPending.previewSvgText }}
+                          />
+                        </div>
+                      )}
 
                       {svgPending.existing_plots_count > 0 && svgPending.detected_count > 0 && (
                         <div className="p-3 rounded-lg bg-red-stat/10 border border-red-stat/30 text-xs text-red-stat">

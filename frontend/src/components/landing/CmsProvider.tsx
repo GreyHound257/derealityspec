@@ -14,6 +14,18 @@ export interface PublicCmsSettings {
   about_html: string;
   services_json: Record<string, unknown>[];
   testimonials_json: Record<string, unknown>[];
+  sliders_json: { title: string; subtitle?: string; image_url: string }[];
+  management_json: { name: string; role: string; bio?: string; image_url?: string }[];
+}
+
+export interface PublicCmsPost {
+  id: string;
+  title: string;
+  slug: string;
+  summary: string;
+  content_html: string;
+  cover_image_url?: string;
+  created_at?: string;
 }
 
 export interface PublicCmsPage {
@@ -40,6 +52,7 @@ export interface PublicEstateSummary {
 interface CmsContextValue {
   settings: PublicCmsSettings;
   pages: PublicCmsPage[];
+  posts: PublicCmsPost[];
   estates: PublicEstateSummary[];
   loaded: boolean;
 }
@@ -57,11 +70,14 @@ const DEFAULT_SETTINGS: PublicCmsSettings = {
     "We bring institutional-grade land banking to individual investors with complete documentation and verified processes.",
   services_json: [],
   testimonials_json: [],
+  sliders_json: [],
+  management_json: [],
 };
 
 const CmsContext = createContext<CmsContextValue>({
   settings: DEFAULT_SETTINGS,
   pages: [],
+  posts: [],
   estates: [],
   loaded: false,
 });
@@ -69,6 +85,7 @@ const CmsContext = createContext<CmsContextValue>({
 export function CmsProvider({ children }: { children: React.ReactNode }) {
   const [settings, setSettings] = useState<PublicCmsSettings>(DEFAULT_SETTINGS);
   const [pages, setPages] = useState<PublicCmsPage[]>([]);
+  const [posts, setPosts] = useState<PublicCmsPost[]>([]);
   const [estates, setEstates] = useState<PublicEstateSummary[]>([]);
   const [loaded, setLoaded] = useState(false);
 
@@ -89,6 +106,9 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         if (Array.isArray(cmsRes.value.pages)) {
           setPages(cmsRes.value.pages);
         }
+        if (Array.isArray(cmsRes.value.posts)) {
+          setPosts(cmsRes.value.posts);
+        }
       }
       if (estRes.status === "fulfilled" && Array.isArray(estRes.value)) {
         setEstates(estRes.value);
@@ -98,7 +118,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   return (
-    <CmsContext.Provider value={{ settings, pages, estates, loaded }}>
+    <CmsContext.Provider value={{ settings, pages, posts, estates, loaded }}>
       {children}
     </CmsContext.Provider>
   );

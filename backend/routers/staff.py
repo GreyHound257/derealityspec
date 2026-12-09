@@ -3,9 +3,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
 from core.database import get_db
-from core.security import get_current_user, get_password_hash, assert_can_manage_account
+from core.security import get_current_user, get_password_hash, assert_can_manage_account, require_permission
 from core.audit import log_audit
-from models.all import User, Role, StaffAttendance, Memo
+from models.all import User, Role, StaffAttendance, Memo, StaffRoutine, LeaveRequest
 from schemas.staff import (
     StaffCreate,
     StaffUpdate,
@@ -14,6 +14,11 @@ from schemas.staff import (
     AttendanceResponse,
     MemoCreate,
     MemoResponse,
+    RoutineCreate,
+    RoutineResponse,
+    LeaveCreate,
+    LeaveReview,
+    LeaveResponse,
 )
 from typing import List, Optional
 from uuid import UUID
@@ -70,6 +75,8 @@ async def create_staff(
         referred_by_id=staff.referred_by_id,
         identities=staff.identities or ["Staff"],
         dob=staff.dob,
+        salary_monthly=staff.salary_monthly,
+        employment_type=staff.employment_type or "Full-Time",
         is_active=True,
     )
     db.add(new_user)
@@ -217,6 +224,118 @@ async def send_memo(
         is_read=m.is_read,
         created_at=m.created_at,
     )
+
+
+# ─── Daily Routines & Leave Manager (HR Operations) ──────────────────────────
+
+@router.get("/routines/list", response_model=List[RoutineResponse])
+async def list_routines(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    res = await db.execute(
+        select(StaffRoutine)
+        .options(selectinload(StaffRoutine.user))
+        .order_by(StaffRoutine.routine_date.desc(), StaffRoutine.created_at.desc())
+    )
+    items = []
+    for r in res.scalars().all():
+        d = RoutineResponse.model_validate(r)
+        d.user_name = r.user.full_name if r.user else None
+        items.append(d)
+    return items
+
+
+@router.post("/routines", response_model=RoutineResponse, status_code=status.HTTP_201_CREATED)
+async def create_routine(
+    payload: RoutineCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    routine = StaffRoutine(
+        user_id=current_user.id,
+        routine_date=payload.routine_date,
+        summary=payload.summary,
+        hours_worked=payload.hours_worked,
+    )
+    db.add(routine)
+    await db.flush()
+    await log_audit(db, current_user, "ROUTINE_LOGGED", "routine", routine.id, {"date": payload.routine_date})
+    await db.commit()
+    d = RoutineResponse.model_validate(routine)
+    d.user_name = current_user.full_name
+    return d
+
+
+@router.get("/leave/list", response_model=List[LeaveResponse])
+async def list_leave_requests(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    res = await db.execute(
+        select(LeaveRequest)
+        .options(selectinload(LeaveRequest.user), selectinload(LeaveRequest.reviewed_by))
+        .order_by(LeaveRequest.created_at.desc())
+    )
+    items = []
+    for lr in res.scalars().all():
+        d = LeaveResponse.model_validate(lr)
+        d.user_name = lr.user.full_name if lr.user else None
+        d.reviewed_by_name = lr.reviewed_by.full_name if lr.reviewed_by else None
+        items.append(d)
+    return items
+
+
+@router.post("/leave", response_model=LeaveResponse, status_code=status.HTTP_201_CREATED)
+async def request_leave(
+    payload: LeaveCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    lr = LeaveRequest(
+        user_id=current_user.id,
+        leave_type=payload.leave_type,
+        start_date=payload.start_date,
+        end_date=payload.end_date,
+        reason=payload.reason,
+        status="pending",
+    )
+    db.add(lr)
+    await db.flush()
+    await log_audit(db, current_user, "LEAVE_REQUESTED", "leave", lr.id, {"leave_type": payload.leave_type})
+    await db.commit()
+    d = LeaveResponse.model_validate(lr)
+    d.user_name = current_user.full_name
+    return d
+
+
+@router.patch("/leave/{leave_id}/review", response_model=LeaveResponse)
+async def review_leave_request(
+    leave_id: UUID,
+    payload: LeaveReview,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(
+        require_permission("admin_manager", "director", "human_resources", "head_of_department")
+    ),
+):
+    if payload.status not in ("approved", "rejected"):
+        raise HTTPException(status_code=400, detail="Status must be 'approved' or 'rejected'")
+    res = await db.execute(
+        select(LeaveRequest)
+        .options(selectinload(LeaveRequest.user))
+        .where(LeaveRequest.id == leave_id)
+    )
+    lr = res.scalars().first()
+    if not lr:
+        raise HTTPException(status_code=404, detail="Leave request not found")
+    lr.status = payload.status
+    lr.reviewed_by_id = current_user.id
+    await log_audit(db, current_user, f"LEAVE_{payload.status.upper()}", "leave", lr.id, {"staff": lr.user.full_name if lr.user else None})
+    await db.commit()
+    d = LeaveResponse.model_validate(lr)
+    d.user_name = lr.user.full_name if lr.user else None
+    d.reviewed_by_name = current_user.full_name
+    return d
 
 
 @router.get("/{user_id}", response_model=StaffResponse)

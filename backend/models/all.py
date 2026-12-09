@@ -32,6 +32,8 @@ class User(Base):
     department = Column(String, nullable=True)
     identities = Column(JSONB, default=list, nullable=True)
     dob = Column(String, nullable=True)
+    salary_monthly = Column(Float, nullable=True)
+    employment_type = Column(String, default="Full-Time", nullable=True)
     is_active = Column(Boolean, default=True, nullable=False, server_default="true")
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
@@ -299,6 +301,36 @@ class StaffAttendance(Base):
     user = relationship("User", foreign_keys=[user_id])
 
 
+class StaffRoutine(Base):
+    __tablename__ = "daily_routines"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    routine_date = Column(String, nullable=False)
+    summary = Column(Text, nullable=False)
+    hours_worked = Column(Float, default=8.0, nullable=False, server_default="8.0")
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    user = relationship("User", foreign_keys=[user_id])
+
+
+class LeaveRequest(Base):
+    __tablename__ = "leave_requests"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    leave_type = Column(String, default="Annual Leave", nullable=False)
+    start_date = Column(String, nullable=False)
+    end_date = Column(String, nullable=False)
+    reason = Column(Text, nullable=False)
+    status = Column(String, default="pending", nullable=False, server_default="pending")
+    reviewed_by_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    user = relationship("User", foreign_keys=[user_id])
+    reviewed_by = relationship("User", foreign_keys=[reviewed_by_id])
+
+
 class Task(Base):
     __tablename__ = "tasks"
 
@@ -373,7 +405,23 @@ class CmsSetting(Base):
     about_html = Column(Text, default="De Reality Spec Ltd. bridges high-ticket land banking, transparent property development, and verified title allocation across Nigeria's fastest growing corridors.", nullable=False)
     services_json = Column(JSONB, default=list, nullable=False)
     testimonials_json = Column(JSONB, default=list, nullable=False)
+    sliders_json = Column(JSONB, default=list, nullable=False, server_default="[]")
+    management_json = Column(JSONB, default=list, nullable=False, server_default="[]")
     notification_prefs = Column(JSONB, default=dict, nullable=False)
+    updated_at = Column(DateTime(timezone=True), onupdate=func.now())
+
+
+class CmsPost(Base):
+    __tablename__ = "cms_posts"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    title = Column(String, nullable=False)
+    slug = Column(String, unique=True, index=True, nullable=False)
+    summary = Column(Text, default="", nullable=False)
+    content_html = Column(Text, default="", nullable=False)
+    cover_image_url = Column(String, nullable=True)
+    is_published = Column(Boolean, default=True, nullable=False, server_default="true")
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 
 

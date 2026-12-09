@@ -1,18 +1,40 @@
 "use client";
+import { useEffect, useState } from "react";
 import { motion } from 'framer-motion';
 import { ArrowRight, Shield } from 'lucide-react';
 import { useCms } from './CmsProvider';
 
 export default function Hero() {
   const { settings } = useCms();
+  const slides =
+    Array.isArray(settings.sliders_json) && settings.sliders_json.length > 0
+      ? settings.sliders_json
+      : [
+          {
+            title: settings.hero_title,
+            subtitle: settings.hero_subtitle,
+            image_url: "/images/hero-estate.jpg",
+          },
+        ];
+  const [slideIdx, setSlideIdx] = useState(0);
+
+  useEffect(() => {
+    if (slides.length <= 1) return;
+    const id = setInterval(() => {
+      setSlideIdx((prev) => (prev + 1) % slides.length);
+    }, 6000);
+    return () => clearInterval(id);
+  }, [slides.length]);
+
+  const activeSlide = slides[slideIdx % slides.length] || slides[0];
 
   return (
     <section className="relative pt-16 overflow-hidden">
       <div className="relative h-[85vh] min-h-[600px]">
         <img
-          src="/images/hero-estate.jpg"
-          alt="Premium Land Estate"
-          className="absolute inset-0 w-full h-full object-cover"
+          src={activeSlide?.image_url || "/images/hero-estate.jpg"}
+          alt={activeSlide?.title || "Premium Land Estate"}
+          className="absolute inset-0 w-full h-full object-cover transition-opacity duration-500"
         />
         <div className="absolute inset-0 bg-gradient-to-r from-[#111827]/85 via-[#111827]/55 to-transparent" />
         <div className="absolute inset-0 bg-gradient-to-t from-[#111827]/45 via-transparent to-transparent" />
@@ -38,7 +60,7 @@ export default function Hero() {
               transition={{ duration: 0.7, delay: 0.35 }}
               className="font-display text-5xl sm:text-6xl lg:text-7xl text-white leading-[1.05] mb-6"
             >
-              {settings.hero_title}
+              {activeSlide?.title || settings.hero_title}
             </motion.h1>
 
             <motion.p
@@ -47,7 +69,7 @@ export default function Hero() {
               transition={{ duration: 0.7, delay: 0.5 }}
               className="text-lg text-white/80 font-light leading-relaxed mb-10 max-w-lg"
             >
-              {settings.hero_subtitle}
+              {activeSlide?.subtitle || settings.hero_subtitle}
             </motion.p>
 
             <motion.div
