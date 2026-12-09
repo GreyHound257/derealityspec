@@ -563,6 +563,8 @@ export default function ClientsManager() {
               <div className="grid sm:grid-cols-3 gap-4">
                 <input
                   required
+                  name="client_full_name"
+                  autoComplete="off"
                   placeholder="Full Name *"
                   value={newClient.full_name}
                   onChange={(e) =>
@@ -788,6 +790,8 @@ export default function ClientsManager() {
                     <div className="grid sm:grid-cols-2 gap-3 text-sm">
                       <input
                         required
+                        name="edit_client_full_name"
+                        autoComplete="off"
                         placeholder="Full Name *"
                         value={editClientForm.full_name}
                         onChange={(e) => setEditClientForm({ ...editClientForm, full_name: e.target.value })}

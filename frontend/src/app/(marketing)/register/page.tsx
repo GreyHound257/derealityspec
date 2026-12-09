@@ -155,6 +155,8 @@ export default function PublicRegisterPage() {
                   </label>
                   <input
                     required
+                    name="full_name"
+                    autoComplete="name"
                     value={form.full_name}
                     onChange={(e) =>
                       setForm({ ...form, full_name: e.target.value })

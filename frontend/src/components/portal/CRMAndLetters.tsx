@@ -101,6 +101,12 @@ export default function CRMAndLetters() {
 
   // Letter Engine
   const [activeTemplateId, setActiveTemplateId] = useState<string>("");
+  const [letterClientId, setLetterClientId] = useState<string>("");
+  const [letterEstateId, setLetterEstateId] = useState<string>("");
+  const [letterPlots, setLetterPlots] = useState<
+    { id: string; plot_number: string; total_price: number }[]
+  >([]);
+  const [customEstateMode, setCustomEstateMode] = useState(false);
   const [letterVars, setLetterVars] = useState({
     client_name: "",
     plot_number: "",
@@ -235,6 +241,66 @@ export default function CRMAndLetters() {
       notify("ok", "CRM & Birthday automation settings saved");
     } catch (e: unknown) {
       notify("err", e instanceof Error ? e.message : "Save failed");
+    }
+  };
+
+  const handleSelectLetterEstate = async (estateId: string) => {
+    if (estateId === "__custom__") {
+      setCustomEstateMode(true);
+      setLetterEstateId("");
+      setLetterPlots([]);
+      setLetterVars((prev) => ({ ...prev, estate_name: "" }));
+      return;
+    }
+    setCustomEstateMode(false);
+    setLetterEstateId(estateId);
+    const est = estates.find((x) => x.id === estateId);
+    setLetterVars((prev) => ({
+      ...prev,
+      estate_name: est?.name || "",
+    }));
+    if (!estateId) {
+      setLetterPlots([]);
+      return;
+    }
+    try {
+      const plots = await apiFetch(`/estates/${estateId}/plots`);
+      setLetterPlots(Array.isArray(plots) ? plots : []);
+    } catch {
+      setLetterPlots([]);
+    }
+  };
+
+  const handleSelectLetterClient = async (clientId: string) => {
+    setLetterClientId(clientId);
+    const cli = clients.find((c) => c.id === clientId);
+    if (!cli) return;
+    setLetterVars((prev) => ({ ...prev, client_name: cli.full_name }));
+    try {
+      const props = await apiFetch(`/clients/${clientId}/properties`);
+      if (Array.isArray(props) && props.length > 0) {
+        const first = props[0];
+        setCustomEstateMode(false);
+        setLetterEstateId(first.estate_id || "");
+        setLetterVars((prev) => ({
+          ...prev,
+          client_name: cli.full_name,
+          estate_name: first.estate_name || prev.estate_name,
+          plot_number: first.plot_number || prev.plot_number,
+          amount:
+            first.amount_purchased != null
+              ? String(first.amount_purchased)
+              : prev.amount,
+        }));
+        if (first.estate_id) {
+          const plots = await apiFetch(`/estates/${first.estate_id}/plots`).catch(() => []);
+          setLetterPlots(Array.isArray(plots) ? plots : []);
+        }
+      } else if (cli.estate_id) {
+        await handleSelectLetterEstate(cli.estate_id);
+      }
+    } catch {
+      // fallback to client name only
     }
   };
 
@@ -817,12 +883,28 @@ export default function CRMAndLetters() {
                 onSubmit={handleGenerateLetter}
                 className="bg-canvas rounded-xl border border-border-light p-5 space-y-4"
               >
-                <h4 className="text-sm font-semibold text-charcoal">
-                  Generate Official Letter
-                </h4>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="text-sm font-semibold text-charcoal">
+                    Generate Official Letter
+                  </h4>
+                  <select
+                    value={letterClientId}
+                    onChange={(e) => handleSelectLetterClient(e.target.value)}
+                    className="px-3 py-1.5 text-xs border border-border-light rounded-lg bg-canvas text-charcoal"
+                  >
+                    <option value="">Quick-fill from Client (optional)...</option>
+                    {clients.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.full_name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
                 <div className="grid sm:grid-cols-3 gap-3">
                   <input
                     required
+                    name="letter_recipient_name"
+                    autoComplete="off"
                     placeholder="Client / Staff Name *"
                     value={letterVars.client_name}
                     onChange={(e) =>
@@ -833,30 +915,72 @@ export default function CRMAndLetters() {
                     }
                     className="px-3 py-2 text-sm border border-border-light rounded-lg"
                   />
-                  <input
-                    required
-                    placeholder="Estate Name *"
-                    value={letterVars.estate_name}
-                    onChange={(e) =>
-                      setLetterVars({
-                        ...letterVars,
-                        estate_name: e.target.value,
-                      })
-                    }
-                    className="px-3 py-2 text-sm border border-border-light rounded-lg"
-                  />
-                  <input
-                    required
-                    placeholder="Plot # (e.g. RG-A01) *"
-                    value={letterVars.plot_number}
-                    onChange={(e) =>
-                      setLetterVars({
-                        ...letterVars,
-                        plot_number: e.target.value,
-                      })
-                    }
-                    className="px-3 py-2 text-sm border border-border-light rounded-lg"
-                  />
+                  <div className="space-y-1.5">
+                    <select
+                      required={!customEstateMode}
+                      value={customEstateMode ? "__custom__" : letterEstateId}
+                      onChange={(e) => handleSelectLetterEstate(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+                    >
+                      <option value="">-- Select Estate * --</option>
+                      {estates.map((est) => (
+                        <option key={est.id} value={est.id}>
+                          {est.name}
+                        </option>
+                      ))}
+                      <option value="__custom__">Other / Custom Location...</option>
+                    </select>
+                    {customEstateMode && (
+                      <input
+                        required
+                        placeholder="Enter Estate / Office Name *"
+                        value={letterVars.estate_name}
+                        onChange={(e) =>
+                          setLetterVars({
+                            ...letterVars,
+                            estate_name: e.target.value,
+                          })
+                        }
+                        className="w-full px-3 py-1.5 text-xs border border-border-light rounded-lg"
+                      />
+                    )}
+                  </div>
+                  {letterPlots.length > 0 ? (
+                    <select
+                      required
+                      value={letterVars.plot_number}
+                      onChange={(e) => {
+                        const plotNo = e.target.value;
+                        const matched = letterPlots.find((p) => p.plot_number === plotNo);
+                        setLetterVars({
+                          ...letterVars,
+                          plot_number: plotNo,
+                          amount: matched && !letterVars.amount ? String(matched.total_price) : letterVars.amount,
+                        });
+                      }}
+                      className="px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+                    >
+                      <option value="">-- Select Plot # * --</option>
+                      {letterPlots.map((p) => (
+                        <option key={p.id} value={p.plot_number}>
+                          {p.plot_number}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      required
+                      placeholder="Plot # (e.g. RG-A01) *"
+                      value={letterVars.plot_number}
+                      onChange={(e) =>
+                        setLetterVars({
+                          ...letterVars,
+                          plot_number: e.target.value,
+                        })
+                      }
+                      className="px-3 py-2 text-sm border border-border-light rounded-lg"
+                    />
+                  )}
                   <input
                     type="number"
                     placeholder="Amount (₦)"

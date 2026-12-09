@@ -504,6 +504,8 @@ export default function StaffAndTasks({
             </h3>
             <input
               required
+              name="staff_full_name"
+              autoComplete="off"
               placeholder="Full Name *"
               value={newStaff.full_name}
               onChange={(e) =>
