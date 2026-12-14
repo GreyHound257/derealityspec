@@ -114,6 +114,25 @@ async def list_public_estates(db: AsyncSession = Depends(get_db)):
             if plots
             else (e.total_land_size_sqm or 0.0)
         )
+        size_map: dict[tuple[float, str], dict] = {}
+        for proto in (e.prototypes or []):
+            sz = float(proto.plot_size_sqm or 500)
+            key = (sz, proto.name)
+            size_map[key] = {
+                "label": f"{proto.name} ({int(sz) if sz.is_integer() else sz} SQM)",
+                "size_sqm": sz,
+                "price": float(proto.base_price or 0),
+            }
+        for pl in available:
+            sz = float(pl.size_sqm or 500)
+            lbl = f"{int(sz) if sz.is_integer() else sz} SQM Plot"
+            if not any(v["size_sqm"] == sz for v in size_map.values()):
+                size_map[(sz, lbl)] = {
+                    "label": lbl,
+                    "size_sqm": sz,
+                    "price": float(pl.total_price or 0),
+                }
+
         items.append({
             "id": str(e.id),
             "name": e.name,
@@ -128,6 +147,7 @@ async def list_public_estates(db: AsyncSession = Depends(get_db)):
             "total_plots": len(plots),
             "available_plots": len(available),
             "starting_price": min_price,
+            "size_options": sorted(size_map.values(), key=lambda x: (x["size_sqm"], x["price"])),
             "available_plot_options": [
                 {
                     "id": str(p.id),

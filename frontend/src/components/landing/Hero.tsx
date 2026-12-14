@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { motion } from 'framer-motion';
-import { ArrowRight, Shield } from 'lucide-react';
+import { ArrowRight, ChevronLeft, ChevronRight, Shield } from 'lucide-react';
 import { useCms } from './CmsProvider';
 
 export default function Hero() {
@@ -17,16 +17,19 @@ export default function Hero() {
           },
         ];
   const [slideIdx, setSlideIdx] = useState(0);
+  const intervalSec = Number(settings.slider_interval_seconds ?? 6);
 
   useEffect(() => {
-    if (slides.length <= 1) return;
+    if (slides.length <= 1 || !intervalSec || intervalSec <= 0) return;
     const id = setInterval(() => {
       setSlideIdx((prev) => (prev + 1) % slides.length);
-    }, 6000);
+    }, intervalSec * 1000);
     return () => clearInterval(id);
-  }, [slides.length]);
+  }, [slides.length, intervalSec]);
 
   const activeSlide = slides[slideIdx % slides.length] || slides[0];
+  const prevSlide = () => setSlideIdx((prev) => (prev - 1 + slides.length) % slides.length);
+  const nextSlide = () => setSlideIdx((prev) => (prev + 1) % slides.length);
 
   return (
     <section className="relative pt-16 overflow-hidden">
@@ -94,6 +97,42 @@ export default function Hero() {
             </motion.div>
           </div>
         </div>
+
+        {slides.length > 1 && (
+          <>
+            <button
+              type="button"
+              onClick={prevSlide}
+              aria-label="Previous slide"
+              className="absolute left-4 top-1/2 -translate-y-1/2 z-20 p-2.5 rounded-full bg-black/40 hover:bg-black/65 text-white border border-white/20 transition-colors"
+            >
+              <ChevronLeft size={18} />
+            </button>
+            <button
+              type="button"
+              onClick={nextSlide}
+              aria-label="Next slide"
+              className="absolute right-4 top-1/2 -translate-y-1/2 z-20 p-2.5 rounded-full bg-black/40 hover:bg-black/65 text-white border border-white/20 transition-colors"
+            >
+              <ChevronRight size={18} />
+            </button>
+            <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2">
+              {slides.map((sl, i) => (
+                <button
+                  key={`${sl.title}-${i}`}
+                  type="button"
+                  onClick={() => setSlideIdx(i)}
+                  aria-label={`Show slide ${i + 1}`}
+                  className={`h-2 rounded-full transition-all ${
+                    i === slideIdx % slides.length
+                      ? "w-7 bg-white"
+                      : "w-2 bg-white/45 hover:bg-white/75"
+                  }`}
+                />
+              ))}
+            </div>
+          </>
+        )}
       </div>
     </section>
   );

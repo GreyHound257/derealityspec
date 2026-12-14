@@ -6,7 +6,7 @@ from models.all import PaymentStatus
 
 
 class PaymentCreate(BaseModel):
-    plot_id: UUID
+    plot_id: Optional[UUID] = None
     client_id: Optional[UUID] = None
     user_id: Optional[UUID] = None
     amount: float
@@ -26,7 +26,7 @@ class PaymentResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    plot_id: UUID
+    plot_id: Optional[UUID] = None
     user_id: Optional[UUID] = None
     client_id: Optional[UUID] = None
     amount: float

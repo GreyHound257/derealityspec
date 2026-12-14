@@ -1,18 +1,7 @@
 import type { MetadataRoute } from "next";
+import { normalizeBackendOrigin } from "@/lib/backendUrl";
 
 export const dynamic = "force-dynamic";
-
-function getBackendOrigin(): string {
-  let url = (process.env.BACKEND_INTERNAL_URL || "http://127.0.0.1:8000")
-    .trim()
-    .replace(/^['"]|['"]$/g, "")
-    .replace(/\/+$/, "");
-  if (!/^https?:\/\//i.test(url)) {
-    const isLocal = url.startsWith("localhost") || url.startsWith("127.0.0.1");
-    url = `${isLocal ? "http" : "https"}://${url}`;
-  }
-  return url;
-}
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const siteUrl = (
@@ -26,10 +15,13 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   ];
 
   try {
-    const res = await fetch(`${getBackendOrigin()}/api/v1/cms/public`, {
-      next: { revalidate: 3600 },
-      signal: AbortSignal.timeout(4000),
-    });
+    const res = await fetch(
+      `${normalizeBackendOrigin(process.env.BACKEND_INTERNAL_URL)}/api/v1/cms/public`,
+      {
+        next: { revalidate: 3600 },
+        signal: AbortSignal.timeout(4000),
+      }
+    );
     if (!res.ok) return baseEntries;
     const data = await res.json();
     const pageEntries: MetadataRoute.Sitemap = (data.pages || []).map(

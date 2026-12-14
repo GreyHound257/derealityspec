@@ -176,7 +176,7 @@ class Payment(Base):
     __tablename__ = "payments"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
-    plot_id = Column(UUID(as_uuid=True), ForeignKey("plots.id"), nullable=False)
+    plot_id = Column(UUID(as_uuid=True), ForeignKey("plots.id"), nullable=True)
     user_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
     client_id = Column(UUID(as_uuid=True), ForeignKey("clients.id"), nullable=True)
     amount = Column(Float, nullable=False)
@@ -406,6 +406,7 @@ class CmsSetting(Base):
     services_json = Column(JSONB, default=list, nullable=False)
     testimonials_json = Column(JSONB, default=list, nullable=False)
     sliders_json = Column(JSONB, default=list, nullable=False, server_default="[]")
+    slider_interval_seconds = Column(Integer, default=6, nullable=False, server_default="6")
     management_json = Column(JSONB, default=list, nullable=False, server_default="[]")
     notification_prefs = Column(JSONB, default=dict, nullable=False)
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())

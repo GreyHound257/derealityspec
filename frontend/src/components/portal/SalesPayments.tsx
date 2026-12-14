@@ -21,7 +21,7 @@ import { hasUserPermission } from "@/lib/rbac";
 
 interface PaymentItem {
   id: string;
-  plot_id: string;
+  plot_id?: string | null;
   client_id?: string;
   amount: number;
   payment_method: string;
@@ -373,7 +373,7 @@ export default function SalesPayments() {
               filteredPayments.map((p) => [
                 p.client_name || "",
                 p.estate_name || "",
-                p.plot_number || "",
+                p.plot_number || "Pending Allocation",
                 p.amount,
                 p.payment_method,
                 p.status,
@@ -528,9 +528,20 @@ export default function SalesPayments() {
                       </td>
                       <td className="px-4 py-3">
                         <p className="text-charcoal">{p.estate_name || "—"}</p>
-                        <p className="text-[11px] text-charcoal-faint font-mono">
-                          {p.plot_number || "—"}
+                        <p className="text-[11px] font-mono">
+                          {p.plot_number ? (
+                            <span className="text-charcoal-faint">{p.plot_number}</span>
+                          ) : (
+                            <span className="text-amber-stat font-sans font-medium">
+                              Pending Plot Allocation
+                            </span>
+                          )}
                         </p>
+                        {p.bank_description && (
+                          <p className="text-[11px] text-charcoal-muted truncate max-w-[200px]" title={p.bank_description}>
+                            {p.bank_description}
+                          </p>
+                        )}
                       </td>
                       <td className="px-4 py-3 font-semibold text-charcoal">
                         {fmtNgn(p.amount)}

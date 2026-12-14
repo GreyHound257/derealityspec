@@ -120,10 +120,12 @@ async def create_payment(
     if not payment.client_id and not payment.user_id:
         raise HTTPException(status_code=400, detail="Either client_id or user_id must be provided")
 
-    plot_res = await db.execute(select(Plot).options(selectinload(Plot.payments)).where(Plot.id == payment.plot_id))
-    plot = plot_res.scalars().first()
-    if not plot:
-        raise HTTPException(status_code=404, detail="Plot not found")
+    plot = None
+    if payment.plot_id:
+        plot_res = await db.execute(select(Plot).options(selectinload(Plot.payments)).where(Plot.id == payment.plot_id))
+        plot = plot_res.scalars().first()
+        if not plot:
+            raise HTTPException(status_code=404, detail="Plot not found")
 
     initial_status = PaymentStatus.APPROVED if payment.auto_approve else PaymentStatus.PENDING
     new_payment = Payment(
@@ -141,13 +143,14 @@ async def create_payment(
     db.add(new_payment)
     await db.flush()
 
-    if payment.client_id:
+    if plot and payment.client_id:
         plot.client_id = payment.client_id
 
     if payment.auto_approve:
-        net_price = max(0.0, plot.total_price - plot.discount + plot.interest + plot.markup)
-        total_paid = sum(x.amount for x in plot.payments if x.status == PaymentStatus.APPROVED) + payment.amount
-        plot.status = PlotStatus.SOLD if total_paid >= net_price and net_price > 0 else PlotStatus.RESERVED
+        if plot:
+            net_price = max(0.0, plot.total_price - plot.discount + plot.interest + plot.markup)
+            total_paid = sum(x.amount for x in plot.payments if x.status == PaymentStatus.APPROVED) + payment.amount
+            plot.status = PlotStatus.SOLD if total_paid >= net_price and net_price > 0 else PlotStatus.RESERVED
 
         if payment.client_id:
             c_res = await db.execute(select(Client).where(Client.id == payment.client_id))
@@ -165,7 +168,7 @@ async def create_payment(
                         )
                     )
     else:
-        if plot.status == PlotStatus.AVAILABLE:
+        if plot and plot.status == PlotStatus.AVAILABLE:
             plot.status = PlotStatus.PENDING
 
     await log_audit(
@@ -174,7 +177,7 @@ async def create_payment(
         "PAYMENT_RECORDED",
         "payment",
         new_payment.id,
-        {"amount": payment.amount, "plot_number": plot.plot_number, "auto_approve": payment.auto_approve},
+        {"amount": payment.amount, "plot_number": plot.plot_number if plot else "Pending Allocation", "auto_approve": payment.auto_approve},
     )
     await db.commit()
 

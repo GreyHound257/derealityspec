@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, EmailStr
-from typing import Optional
+from typing import List, Optional
 from uuid import UUID
 from datetime import timedelta
 from urllib.parse import urlparse
@@ -31,6 +31,12 @@ class ResetPasswordRequest(BaseModel):
     new_password: str
 
 
+class ProofReceiptItem(BaseModel):
+    url: str
+    amount: Optional[float] = None
+    reference: Optional[str] = None
+
+
 class PublicClientRegisterRequest(BaseModel):
     full_name: str
     email: EmailStr
@@ -39,8 +45,12 @@ class PublicClientRegisterRequest(BaseModel):
     referral_code: Optional[str] = None
     estate_id: Optional[UUID] = None
     plot_id: Optional[UUID] = None
+    purpose: str = "Land Purchase"
+    preferred_size_sqm: Optional[float] = None
+    preferred_package: Optional[str] = None
     amount: Optional[float] = None
     proof_of_receipt_url: Optional[str] = None
+    proof_receipts: Optional[List[ProofReceiptItem]] = None
     payment_method: str = "Bank Transfer"
 
 
@@ -193,7 +203,18 @@ async def register_public_client(
     payload: PublicClientRegisterRequest,
     db: AsyncSession = Depends(get_db),
 ):
-    """Public two-step client/investor registration with optional referral tracking and proof-of-transfer submission."""
+    """Public two-step client onboarding with inquiry or required multi-receipt proof-of-transfer (allocation happens post-verification)."""
+    receipts: List[ProofReceiptItem] = list(payload.proof_receipts or [])
+    if not receipts and payload.proof_of_receipt_url:
+        receipts = [ProofReceiptItem(url=payload.proof_of_receipt_url, amount=payload.amount)]
+
+    is_inquiry = payload.purpose.strip().lower().startswith("inquiry")
+    if not is_inquiry and not receipts:
+        raise HTTPException(
+            status_code=400,
+            detail="Proof of Transfer receipt is required for land purchases and deposits.",
+        )
+
     existing = await db.execute(select(Client).where(Client.email == payload.email))
     client = existing.scalars().first()
 
@@ -204,6 +225,7 @@ async def register_public_client(
         if ref_user:
             referred_by_id = ref_user.id
 
+    has_payment = not is_inquiry and len(receipts) > 0
     if not client:
         client = Client(
             full_name=payload.full_name,
@@ -212,7 +234,7 @@ async def register_public_client(
             address=payload.address,
             referred_by_id=referred_by_id,
             estate_id=payload.estate_id,
-            status=ClientStatus.PENDING_PAYMENT if payload.proof_of_receipt_url else ClientStatus.REGISTERED,
+            status=ClientStatus.PENDING_PAYMENT if has_payment else ClientStatus.REGISTERED,
         )
         db.add(client)
         await db.flush()
@@ -223,31 +245,68 @@ async def register_public_client(
             client.address = payload.address
         if payload.estate_id:
             client.estate_id = payload.estate_id
-        if payload.proof_of_receipt_url:
+        if has_payment:
             client.status = ClientStatus.PENDING_PAYMENT
 
-    payment_id = None
-    if payload.plot_id and payload.amount and payload.amount > 0:
+    estate_name = None
+    if payload.estate_id:
+        est_res = await db.execute(select(Estate.name).where(Estate.id == payload.estate_id))
+        estate_name = est_res.scalar()
+
+    if payload.plot_id:
         plot_res = await db.execute(select(Plot).where(Plot.id == payload.plot_id))
         plot = plot_res.scalars().first()
         if not plot:
             raise HTTPException(status_code=404, detail="Selected plot not found")
-
         plot.client_id = client.id
-        if plot.status == PlotStatus.AVAILABLE:
+        if plot.status == PlotStatus.AVAILABLE and has_payment:
             plot.status = PlotStatus.PENDING
 
-        payment = Payment(
-            plot_id=plot.id,
-            client_id=client.id,
-            amount=payload.amount,
-            payment_method=payload.payment_method,
-            proof_of_receipt_url=payload.proof_of_receipt_url,
-            status=PaymentStatus.PENDING,
+    payment_ids: List[str] = []
+    if has_payment:
+        total_amount = float(payload.amount or 0.0)
+        explicit_sum = sum(float(r.amount or 0.0) for r in receipts)
+        missing_amt_count = sum(1 for r in receipts if not r.amount or r.amount <= 0)
+        fallback_per_receipt = (
+            round(max(0.0, total_amount - explicit_sum) / missing_amt_count, 2)
+            if missing_amt_count > 0
+            else 0.0
         )
-        db.add(payment)
-        await db.flush()
-        payment_id = str(payment.id)
+
+        size_label = (
+            payload.preferred_package
+            or (f"{int(payload.preferred_size_sqm)} SQM" if payload.preferred_size_sqm else "Standard Size")
+        )
+        desc_parts = [payload.purpose]
+        if estate_name:
+            desc_parts.append(estate_name)
+        if size_label:
+            desc_parts.append(size_label)
+        base_desc = " · ".join(desc_parts)
+
+        for idx, rec in enumerate(receipts, start=1):
+            rec_amt = float(rec.amount) if rec.amount and rec.amount > 0 else fallback_per_receipt
+            if rec_amt <= 0 and len(receipts) == 1 and total_amount > 0:
+                rec_amt = total_amount
+            if rec_amt <= 0:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Please enter the transferred amount for receipt #{idx}.",
+                )
+            ref_suffix = f" [Ref: {rec.reference}]" if rec.reference else ""
+            receipt_tag = f" (Transfer #{idx}/{len(receipts)})" if len(receipts) > 1 else ""
+            payment = Payment(
+                plot_id=payload.plot_id,
+                client_id=client.id,
+                amount=rec_amt,
+                payment_method=payload.payment_method,
+                bank_description=f"{base_desc}{receipt_tag}{ref_suffix}",
+                proof_of_receipt_url=rec.url,
+                status=PaymentStatus.PENDING,
+            )
+            db.add(payment)
+            await db.flush()
+            payment_ids.append(str(payment.id))
 
     await log_audit(
         db,
@@ -255,13 +314,20 @@ async def register_public_client(
         "PUBLIC_CLIENT_REGISTERED",
         "client",
         client.id,
-        {"email": client.email, "referral_code": payload.referral_code, "payment_id": payment_id},
+        {
+            "email": client.email,
+            "purpose": payload.purpose,
+            "preferred_size_sqm": payload.preferred_size_sqm,
+            "referral_code": payload.referral_code,
+            "payment_ids": payment_ids,
+        },
     )
     await db.commit()
 
     return {
         "message": "Registration received successfully",
         "client_id": str(client.id),
-        "payment_id": payment_id,
+        "payment_id": payment_ids[0] if payment_ids else None,
+        "payment_ids": payment_ids,
         "status": client.status.value,
     }

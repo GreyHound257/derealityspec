@@ -34,6 +34,7 @@ async def get_public_cms(db: AsyncSession = Depends(get_db)):
             "services_json": settings.services_json if settings else [],
             "testimonials_json": settings.testimonials_json if settings else [],
             "sliders_json": settings.sliders_json if settings else [],
+            "slider_interval_seconds": settings.slider_interval_seconds if settings and settings.slider_interval_seconds is not None else 6,
             "management_json": settings.management_json if settings else [],
         },
         "pages": [

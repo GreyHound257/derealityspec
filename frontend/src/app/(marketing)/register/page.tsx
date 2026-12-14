@@ -2,16 +2,24 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, Upload, CheckCircle2, Building2, Shield } from "lucide-react";
+import {
+  ArrowRight,
+  Upload,
+  CheckCircle2,
+  Building2,
+  Shield,
+  Trash2,
+  Plus,
+  FileCheck2,
+} from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { fmtNgn } from "@/lib/format";
 import { getReferralCookie, setReferralCookie } from "@/components/landing/ReferralTracker";
 
-interface PublicPlotOption {
-  id: string;
-  plot_number: string;
+interface PublicSizeOption {
+  label: string;
   size_sqm: number;
-  total_price: number;
+  price: number;
 }
 
 interface PublicEstate {
@@ -20,7 +28,15 @@ interface PublicEstate {
   location?: string;
   starting_price: number;
   available_plots: number;
-  available_plot_options: PublicPlotOption[];
+  size_options?: PublicSizeOption[];
+}
+
+interface ProofReceiptDraft {
+  id: string;
+  fileName: string;
+  url: string;
+  amount: string;
+  reference: string;
 }
 
 export default function PublicRegisterPage() {
@@ -35,15 +51,16 @@ export default function PublicRegisterPage() {
     address: "",
     referral_code: "",
     estate_id: "",
-    plot_id: "",
-    amount: "",
-    proof_of_receipt_url: "",
+    purpose: "Purchase Land / Outright",
+    size_option_key: "",
+    preferred_size_sqm: "",
+    preferred_package: "",
   });
 
+  const [proofReceipts, setProofReceipts] = useState<ProofReceiptDraft[]>([]);
   const [uploading, setUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
-  const [receiptFileName, setReceiptFileName] = useState("");
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -54,10 +71,16 @@ export default function PublicRegisterPage() {
     apiFetch("/estates/public")
       .then((list: PublicEstate[]) => {
         setEstates(list || []);
+        const initialEstate =
+          (list || []).find((e) => e.id === estateParam) || list?.[0] || null;
+        const firstOpt = initialEstate?.size_options?.[0];
         setForm((prev) => ({
           ...prev,
           referral_code: refParam || prev.referral_code,
-          estate_id: estateParam || list?.[0]?.id || "",
+          estate_id: initialEstate?.id || "",
+          size_option_key: firstOpt ? "0" : "custom",
+          preferred_size_sqm: firstOpt ? String(firstOpt.size_sqm) : "",
+          preferred_package: firstOpt ? firstOpt.label : "",
         }));
       })
       .catch(() => {})
@@ -65,21 +88,55 @@ export default function PublicRegisterPage() {
   }, []);
 
   const selectedEstate = estates.find((e) => e.id === form.estate_id) || null;
-  const availablePlots = selectedEstate?.available_plot_options || [];
-  const selectedPlot = availablePlots.find((p) => p.id === form.plot_id) || null;
+  const sizeOptions = selectedEstate?.size_options || [];
+  const isPaying = form.purpose !== "Inquiry Only";
+  const selectedSizeOpt =
+    form.size_option_key !== "custom" && form.size_option_key !== ""
+      ? sizeOptions[Number(form.size_option_key)] || null
+      : null;
 
-  const handleUploadReceipt = async (file: File) => {
+  const totalReceiptAmount = proofReceipts.reduce(
+    (sum, r) => sum + (Number(r.amount) || 0),
+    0
+  );
+
+  const handleSelectEstate = (estateId: string) => {
+    const est = estates.find((e) => e.id === estateId);
+    const firstOpt = est?.size_options?.[0];
+    setForm((prev) => ({
+      ...prev,
+      estate_id: estateId,
+      size_option_key: firstOpt ? "0" : "custom",
+      preferred_size_sqm: firstOpt ? String(firstOpt.size_sqm) : "",
+      preferred_package: firstOpt ? firstOpt.label : "",
+    }));
+  };
+
+  const handleUploadReceipts = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
     setUploading(true);
     setError("");
-    const fd = new FormData();
-    fd.append("file", file);
+    const uploaded: ProofReceiptDraft[] = [];
     try {
-      const res = await apiFetch("/payments/upload-receipt", {
-        method: "POST",
-        body: fd,
-      });
-      setForm((prev) => ({ ...prev, proof_of_receipt_url: res.url }));
-      setReceiptFileName(file.name);
+      for (const file of Array.from(files)) {
+        const fd = new FormData();
+        fd.append("file", file);
+        const res = await apiFetch("/payments/upload-receipt", {
+          method: "POST",
+          body: fd,
+        });
+        uploaded.push({
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          fileName: file.name,
+          url: res.url,
+          amount:
+            proofReceipts.length === 0 && uploaded.length === 0 && selectedSizeOpt
+              ? String(selectedSizeOpt.price)
+              : "",
+          reference: "",
+        });
+      }
+      setProofReceipts((prev) => [...prev, ...uploaded]);
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Failed to upload receipt");
     } finally {
@@ -89,8 +146,25 @@ export default function PublicRegisterPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSubmitting(true);
     setError("");
+
+    if (isPaying) {
+      if (proofReceipts.length === 0) {
+        setError(
+          "Proof of Transfer is required for land purchases and deposits. Upload at least one receipt or choose Inquiry Only."
+        );
+        return;
+      }
+      const invalidAmt = proofReceipts.some(
+        (r) => !r.amount || Number(r.amount) <= 0
+      );
+      if (invalidAmt) {
+        setError("Please enter the amount transferred (₦) for each uploaded receipt.");
+        return;
+      }
+    }
+
+    setSubmitting(true);
     try {
       await apiFetch("/auth/register-client", {
         method: "POST",
@@ -101,9 +175,18 @@ export default function PublicRegisterPage() {
           address: form.address || null,
           referral_code: form.referral_code || null,
           estate_id: form.estate_id || null,
-          plot_id: form.plot_id || null,
-          amount: form.amount ? Number(form.amount) : null,
-          proof_of_receipt_url: form.proof_of_receipt_url || null,
+          purpose: form.purpose,
+          preferred_size_sqm: form.preferred_size_sqm
+            ? Number(form.preferred_size_sqm)
+            : null,
+          preferred_package: form.preferred_package || null,
+          proof_receipts: isPaying
+            ? proofReceipts.map((r) => ({
+                url: r.url,
+                amount: Number(r.amount),
+                reference: r.reference.trim() || null,
+              }))
+            : [],
           payment_method: "Bank Transfer",
         }),
       });
@@ -123,10 +206,10 @@ export default function PublicRegisterPage() {
             <Shield size={13} /> Investor Onboarding
           </div>
           <h1 className="font-display text-2xl sm:text-3xl">
-            Reserve Your Verified Plot
+            Invest or Inquire About Land
           </h1>
           <p className="text-sm text-white/75 mt-1">
-            Complete the two-step registration and submit transfer proof for instant accounting review.
+            Complete the two-step registration. Our team allocates verified plots once payment is confirmed.
           </p>
         </div>
 
@@ -222,9 +305,7 @@ export default function PublicRegisterPage() {
                 </label>
                 <select
                   value={form.estate_id}
-                  onChange={(e) =>
-                    setForm({ ...form, estate_id: e.target.value, plot_id: "" })
-                  }
+                  onChange={(e) => handleSelectEstate(e.target.value)}
                   className="w-full px-3.5 py-2.5 text-sm border border-border-light rounded-lg bg-canvas"
                 >
                   {loadingEstates ? (
@@ -260,7 +341,7 @@ export default function PublicRegisterPage() {
           {step === 2 && (
             <form onSubmit={handleSubmit} className="space-y-5">
               <div className="flex items-center justify-between text-xs font-semibold text-purple-brand uppercase tracking-wider pb-2 border-b border-border-faint">
-                <span>Step 2 of 2 — Plot & Proof of Transfer</span>
+                <span>Step 2 of 2 — Purpose, Size & Payment Proof</span>
                 <button
                   type="button"
                   onClick={() => setStep(1)}
@@ -270,36 +351,97 @@ export default function PublicRegisterPage() {
                 </button>
               </div>
 
+              {selectedEstate && (
+                <div className="px-3.5 py-2.5 rounded-lg bg-canvas-subtle border border-border-faint text-xs text-charcoal-muted flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    Selected Estate:{" "}
+                    <strong className="text-charcoal">{selectedEstate.name}</strong>
+                  </span>
+                  <span>
+                    {selectedEstate.available_plots} plots available · Starting{" "}
+                    {fmtNgn(selectedEstate.starting_price)}
+                  </span>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-medium text-charcoal mb-1.5">
+                  What would you like to do? *
+                </label>
+                <div className="grid sm:grid-cols-3 gap-2">
+                  {[
+                    "Purchase Land / Outright",
+                    "Installment / Initial Deposit",
+                    "Inquiry Only",
+                  ].map((option) => (
+                    <button
+                      key={option}
+                      type="button"
+                      onClick={() => setForm({ ...form, purpose: option })}
+                      className={`px-3 py-2.5 text-xs font-medium rounded-lg border text-left transition-colors ${
+                        form.purpose === option
+                          ? "bg-purple-brand/10 border-purple-brand text-purple-brand"
+                          : "bg-canvas border-border-light text-charcoal-muted hover:text-charcoal"
+                      }`}
+                    >
+                      {option}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div>
                 <label className="block text-xs font-medium text-charcoal mb-1">
-                  Select Plot to Reserve (Optional for general inquiry)
+                  Preferred Plot Size / Package
                 </label>
                 <select
-                  value={form.plot_id}
+                  value={form.size_option_key}
                   onChange={(e) => {
-                    const p = availablePlots.find(
-                      (x) => x.id === e.target.value
-                    );
+                    const key = e.target.value;
+                    const opt = key !== "custom" ? sizeOptions[Number(key)] : null;
                     setForm({
                       ...form,
-                      plot_id: e.target.value,
-                      amount: p ? String(p.total_price) : form.amount,
+                      size_option_key: key,
+                      preferred_size_sqm: opt ? String(opt.size_sqm) : "",
+                      preferred_package: opt ? opt.label : "",
                     });
                   }}
                   className="w-full px-3.5 py-2.5 text-sm border border-border-light rounded-lg bg-canvas"
                 >
-                  <option value="">-- General Estate Inquiry Only --</option>
-                  {availablePlots.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.plot_number} — {p.size_sqm} SQM ({fmtNgn(p.total_price)})
+                  {sizeOptions.map((opt, idx) => (
+                    <option key={`${opt.label}-${idx}`} value={String(idx)}>
+                      {opt.label} — {fmtNgn(opt.price)}
                     </option>
                   ))}
+                  <option value="custom">Other / Custom Plot Size (SQM)</option>
                 </select>
+                {form.size_option_key === "custom" && (
+                  <div className="grid sm:grid-cols-2 gap-3 mt-2.5">
+                    <input
+                      type="number"
+                      min={1}
+                      placeholder="Preferred Size (SQM), e.g. 500"
+                      value={form.preferred_size_sqm}
+                      onChange={(e) =>
+                        setForm({ ...form, preferred_size_sqm: e.target.value })
+                      }
+                      className="px-3 py-2 text-sm border border-border-light rounded-lg"
+                    />
+                    <input
+                      placeholder="Package / Preference Note (optional)"
+                      value={form.preferred_package}
+                      onChange={(e) =>
+                        setForm({ ...form, preferred_package: e.target.value })
+                      }
+                      className="px-3 py-2 text-sm border border-border-light rounded-lg"
+                    />
+                  </div>
+                )}
               </div>
 
-              {form.plot_id && (
+              {isPaying && (
                 <>
-                  <div className="p-4 rounded-xl bg-purple-soft/60 border border-purple-brand/20 text-xs space-y-1">
+                  <div className="p-4 rounded-xl bg-purple-soft/60 border border-purple-brand/20 text-xs space-y-1.5">
                     <p className="font-semibold text-purple-brand flex items-center gap-1.5">
                       <Building2 size={13} /> Corporate Bank Transfer Account
                     </p>
@@ -308,45 +450,122 @@ export default function PublicRegisterPage() {
                       <strong>Account Name:</strong> De Reality Spec Ltd. ·{" "}
                       <strong>Account No:</strong> 1017506001
                     </p>
-                    {selectedPlot && (
+                    {selectedSizeOpt && (
                       <p className="text-charcoal-muted">
-                        Plot Price: {fmtNgn(selectedPlot.total_price)} (Partial or full deposit accepted)
+                        Selected Package Price: {fmtNgn(selectedSizeOpt.price)} (Full or installment deposit accepted)
                       </p>
                     )}
+                    <p className="text-charcoal-muted">
+                      Specific plot numbers are officially assigned by our Allocation Team after Accounts confirms your transfer.
+                    </p>
                   </div>
 
-                  <div>
-                    <label className="block text-xs font-medium text-charcoal mb-1">
-                      Amount Transferred (₦)
-                    </label>
-                    <input
-                      type="number"
-                      value={form.amount}
-                      onChange={(e) =>
-                        setForm({ ...form, amount: e.target.value })
-                      }
-                      className="w-full px-3.5 py-2.5 text-sm border border-border-light rounded-lg"
-                    />
-                  </div>
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="block text-xs font-medium text-charcoal">
+                        Proof of Transfer Receipts *{" "}
+                        <span className="text-charcoal-muted font-normal">
+                          (Required — upload multiple if you paid in split transfers)
+                        </span>
+                      </label>
+                      {proofReceipts.length > 0 && (
+                        <span className="text-xs font-semibold text-green-stat">
+                          Total Submitted: {fmtNgn(totalReceiptAmount)} ({proofReceipts.length}{" "}
+                          {proofReceipts.length === 1 ? "receipt" : "receipts"})
+                        </span>
+                      )}
+                    </div>
 
-                  <div>
-                    <label className="block text-xs font-medium text-charcoal mb-1">
-                      Upload Proof of Transfer Receipt (PNG/JPG/PDF)
-                    </label>
+                    {proofReceipts.map((r, idx) => (
+                      <div
+                        key={r.id}
+                        className="p-3.5 rounded-xl border border-border-light bg-canvas-subtle space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0 text-xs font-medium text-charcoal">
+                            <FileCheck2 size={14} className="text-green-stat shrink-0" />
+                            <span className="truncate">
+                              Receipt #{idx + 1}: {r.fileName}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setProofReceipts((prev) =>
+                                prev.filter((item) => item.id !== r.id)
+                              )
+                            }
+                            className="text-xs text-charcoal-faint hover:text-red-stat inline-flex items-center gap-1"
+                          >
+                            <Trash2 size={13} /> Remove
+                          </button>
+                        </div>
+                        <div className="grid sm:grid-cols-2 gap-2.5">
+                          <div>
+                            <label className="block text-[11px] text-charcoal-muted mb-1">
+                              Amount Paid on This Receipt (₦) *
+                            </label>
+                            <input
+                              type="number"
+                              min={1}
+                              required
+                              placeholder="e.g. 100000"
+                              value={r.amount}
+                              onChange={(e) =>
+                                setProofReceipts((prev) =>
+                                  prev.map((item) =>
+                                    item.id === r.id
+                                      ? { ...item, amount: e.target.value }
+                                      : item
+                                  )
+                                )
+                              }
+                              className="w-full px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] text-charcoal-muted mb-1">
+                              Bank Reference / Sender Note (Optional)
+                            </label>
+                            <input
+                              placeholder="e.g. Transfer 1 of 2"
+                              value={r.reference}
+                              onChange={(e) =>
+                                setProofReceipts((prev) =>
+                                  prev.map((item) =>
+                                    item.id === r.id
+                                      ? { ...item, reference: e.target.value }
+                                      : item
+                                  )
+                                )
+                              }
+                              className="w-full px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+
                     <label className="flex items-center justify-center gap-2 p-4 border-2 border-dashed border-border-light rounded-xl cursor-pointer hover:bg-canvas-subtle transition-colors text-xs text-charcoal-muted">
-                      <Upload size={15} />
-                      {uploading
-                        ? "Uploading receipt..."
-                        : receiptFileName
-                        ? `Uploaded: ${receiptFileName}`
-                        : "Click to select bank transfer receipt"}
+                      {uploading ? (
+                        <>Uploading receipt(s)...</>
+                      ) : proofReceipts.length > 0 ? (
+                        <>
+                          <Plus size={15} /> Upload Another Transfer Receipt (PNG/JPG/PDF)
+                        </>
+                      ) : (
+                        <>
+                          <Upload size={15} /> Click to Upload Proof of Transfer Receipt(s) (PNG/JPG/PDF)
+                        </>
+                      )}
                       <input
                         type="file"
+                        multiple
                         accept="image/*,.pdf"
                         className="hidden"
                         onChange={(e) => {
-                          const f = e.target.files?.[0];
-                          if (f) handleUploadReceipt(f);
+                          handleUploadReceipts(e.target.files);
+                          e.target.value = "";
                         }}
                       />
                     </label>
@@ -361,9 +580,9 @@ export default function PublicRegisterPage() {
               >
                 {submitting
                   ? "Submitting Registration..."
-                  : form.plot_id
+                  : isPaying
                   ? "Submit Registration & Proof of Transfer"
-                  : "Complete Investor Registration"}
+                  : "Submit Investor Inquiry"}
               </button>
             </form>
           )}
@@ -376,8 +595,14 @@ export default function PublicRegisterPage() {
               </h3>
               <p className="text-sm text-charcoal-muted max-w-md mx-auto">
                 Thank you, <strong>{form.full_name}</strong>.{" "}
-                {form.plot_id
-                  ? "Your plot has been placed in Pending Verification while our accounts team confirms your transfer receipt."
+                {isPaying
+                  ? `Your ${proofReceipts.length} transfer receipt${
+                      proofReceipts.length > 1 ? "s" : ""
+                    } totaling ${fmtNgn(totalReceiptAmount)} ${
+                      proofReceipts.length > 1 ? "have" : "has"
+                    } been logged for Accounts verification and official plot allocation${
+                      form.preferred_package ? ` (${form.preferred_package})` : ""
+                    }.`
                   : "An investment advisor from De Reality Spec Ltd. will contact you shortly."}
               </p>
               <Link

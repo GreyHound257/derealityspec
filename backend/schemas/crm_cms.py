@@ -42,6 +42,7 @@ class CmsSettingsUpdate(BaseModel):
     services_json: Optional[List[Dict[str, Any]]] = None
     testimonials_json: Optional[List[Dict[str, Any]]] = None
     sliders_json: Optional[List[Dict[str, Any]]] = None
+    slider_interval_seconds: Optional[int] = None
     management_json: Optional[List[Dict[str, Any]]] = None
     notification_prefs: Optional[Dict[str, Any]] = None
 

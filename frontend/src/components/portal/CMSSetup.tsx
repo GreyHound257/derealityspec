@@ -16,6 +16,7 @@ import {
   ExternalLink,
   Newspaper,
   Images,
+  Pencil,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 
@@ -67,6 +68,26 @@ interface CmsPost {
   is_published: boolean;
 }
 
+const DEFAULT_CMS_SETTINGS = {
+  company_name: "De Reality Spec Ltd.",
+  tagline: "Real Estate | Investment | Property Development",
+  contact_email: "invest@derealityspec.com",
+  contact_phone: "+234 801 234 5678",
+  office_address: "14 Admiralty Way, Lekki Phase 1, Lagos, Nigeria",
+  hero_title: "Secure Your Land Today",
+  hero_subtitle: "",
+  about_html: "",
+  slider_interval_seconds: 6,
+  sliders_json: [] as { title: string; subtitle?: string; image_url: string }[],
+  management_json: [] as { name: string; role: string; bio?: string; image_url?: string }[],
+  notification_prefs: {
+    email_on_new_sale: true,
+    email_payment_reminder: true,
+    email_agent_commission: true,
+    email_birthday_greetings: true,
+  } as Record<string, boolean>,
+};
+
 export default function CMSSetup() {
   const [activeTab, setActiveTab] = useState<
     "general" | "pages" | "blog" | "sliders-team" | "notifications" | "storage"
@@ -82,26 +103,15 @@ export default function CMSSetup() {
   const [uploadingDrive, setUploadingDrive] = useState(false);
   const [conflictPending, setConflictPending] = useState<ConflictPending | null>(null);
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
-  const [settings, setSettings] = useState({
-    company_name: "De Reality Spec Ltd.",
-    tagline: "Real Estate | Investment | Property Development",
-    contact_email: "invest@derealityspec.com",
-    contact_phone: "+234 801 234 5678",
-    office_address: "14 Admiralty Way, Lekki Phase 1, Lagos, Nigeria",
-    hero_title: "Secure Your Land Today",
-    hero_subtitle: "",
-    about_html: "",
-    sliders_json: [] as { title: string; subtitle?: string; image_url: string }[],
-    management_json: [] as { name: string; role: string; bio?: string; image_url?: string }[],
-    notification_prefs: {
-      email_on_new_sale: true,
-      email_payment_reminder: true,
-      email_agent_commission: true,
-      email_birthday_greetings: true,
-    } as Record<string, boolean>,
-  });
+  const [settings, setSettings] = useState(DEFAULT_CMS_SETTINGS);
+  const [savedSettingsJson, setSavedSettingsJson] = useState(() =>
+    JSON.stringify(DEFAULT_CMS_SETTINGS)
+  );
+  const [savingSettings, setSavingSettings] = useState(false);
   const [pages, setPages] = useState<CmsPage[]>([]);
   const [posts, setPosts] = useState<CmsPost[]>([]);
+  const [editingPost, setEditingPost] = useState<CmsPost | null>(null);
+  const [savingPost, setSavingPost] = useState(false);
   const [newPost, setNewPost] = useState({
     title: "",
     slug: "",
@@ -219,7 +229,22 @@ export default function CMSSetup() {
         apiFetch("/storage/status"),
         apiFetch("/storage/drive/files"),
       ]);
-      if (s) setSettings((prev) => ({ ...prev, ...s }));
+      if (s) {
+        const merged = {
+          ...DEFAULT_CMS_SETTINGS,
+          ...s,
+          slider_interval_seconds:
+            typeof s.slider_interval_seconds === "number"
+              ? s.slider_interval_seconds
+              : DEFAULT_CMS_SETTINGS.slider_interval_seconds,
+          notification_prefs: {
+            ...DEFAULT_CMS_SETTINGS.notification_prefs,
+            ...(s.notification_prefs || {}),
+          },
+        };
+        setSettings(merged);
+        setSavedSettingsJson(JSON.stringify(merged));
+      }
       setPages(p || []);
       setPosts(bp || []);
       if (st) setDriveStatus(st);
@@ -233,15 +258,53 @@ export default function CMSSetup() {
     loadAll();
   }, []);
 
+  const hasUnsavedChanges = JSON.stringify(settings) !== savedSettingsJson;
+
   const handleSaveSettings = async () => {
+    if (savingSettings) return;
+    setSavingSettings(true);
     try {
       await apiFetch("/cms/settings", {
         method: "PUT",
         body: JSON.stringify(settings),
       });
+      setSavedSettingsJson(JSON.stringify(settings));
       notify("ok", "Website & CMS settings saved to database");
     } catch (e: unknown) {
       notify("err", e instanceof Error ? e.message : "Save failed");
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  const handleUpdatePost = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingPost || savingPost) return;
+    setSavingPost(true);
+    try {
+      await apiFetch(`/cms/posts/${editingPost.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          title: editingPost.title,
+          slug:
+            editingPost.slug.trim() ||
+            editingPost.title
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, "-")
+              .replace(/(^-|-$)/g, ""),
+          summary: editingPost.summary || "",
+          content_html: editingPost.content_html,
+          cover_image_url: editingPost.cover_image_url || null,
+          is_published: editingPost.is_published,
+        }),
+      });
+      notify("ok", "Blog article updated");
+      setEditingPost(null);
+      await loadAll();
+    } catch (e: unknown) {
+      notify("err", e instanceof Error ? e.message : "Failed to update article");
+    } finally {
+      setSavingPost(false);
     }
   };
 
@@ -301,7 +364,7 @@ export default function CMSSetup() {
   };
 
   return (
-    <div className="max-w-5xl mx-auto space-y-5">
+    <div className="max-w-5xl mx-auto space-y-5 pb-20">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-semibold text-charcoal">
@@ -313,9 +376,48 @@ export default function CMSSetup() {
         </div>
         <button
           onClick={handleSaveSettings}
-          className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium bg-purple-brand hover:bg-purple-deep text-white rounded-lg"
+          disabled={savingSettings || !hasUnsavedChanges}
+          className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg transition-all duration-300 ${
+            hasUnsavedChanges
+              ? "bg-purple-brand hover:bg-purple-deep text-white shadow-[0_0_20px_rgba(124,58,237,0.45)] ring-2 ring-purple-brand/40 opacity-100 cursor-pointer"
+              : "bg-canvas-subtle text-charcoal-faint border border-border-light opacity-55 cursor-default"
+          }`}
         >
-          <Save size={14} /> Save Changes
+          <Save size={14} />
+          {savingSettings
+            ? "Saving..."
+            : hasUnsavedChanges
+            ? "Save Changes"
+            : "Saved"}
+        </button>
+      </div>
+
+      {/* Floating / Hovering Save Changes button so it stays accessible while scrolling */}
+      <div className="fixed bottom-6 right-6 z-40">
+        <button
+          type="button"
+          onClick={handleSaveSettings}
+          disabled={savingSettings || !hasUnsavedChanges}
+          title={
+            hasUnsavedChanges
+              ? "Click to save your CMS changes"
+              : "Edit any website setting to enable Save"
+          }
+          className={`inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold rounded-full transition-all duration-300 backdrop-blur-md ${
+            hasUnsavedChanges
+              ? "bg-purple-brand hover:bg-purple-deep text-white shadow-[0_0_28px_rgba(124,58,237,0.65)] ring-2 ring-purple-brand/60 scale-100 opacity-100 cursor-pointer"
+              : "bg-canvas/85 text-charcoal-faint border border-border-light shadow-sm opacity-45 scale-95 cursor-default"
+          }`}
+        >
+          {hasUnsavedChanges && (
+            <span className="w-2 h-2 rounded-full bg-amber-300 animate-ping" />
+          )}
+          <Save size={15} />
+          {savingSettings
+            ? "Saving..."
+            : hasUnsavedChanges
+            ? "Save Changes"
+            : "All Changes Saved"}
         </button>
       </div>
 
@@ -724,54 +826,161 @@ export default function CMSSetup() {
               </p>
             ) : (
               posts.map((post) => (
-                <div
-                  key={post.id}
-                  className="p-4 flex flex-wrap items-center justify-between gap-3"
-                >
-                  <div>
-                    <p className="text-sm font-semibold text-charcoal">
-                      {post.title}
-                    </p>
-                    <p className="text-xs font-mono text-purple-brand">
-                      /blog/{post.slug}
-                    </p>
-                    {post.summary && (
-                      <p className="text-xs text-charcoal-muted mt-0.5">
-                        {post.summary}
-                      </p>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await apiFetch(`/cms/posts/${post.id}`, {
-                          method: "PATCH",
-                          body: JSON.stringify({ is_published: !post.is_published }),
-                        });
-                        loadAll();
-                      }}
-                      className={`px-2.5 py-1 rounded-full text-[11px] font-medium ${
-                        post.is_published
-                          ? "bg-green-stat/10 text-green-stat"
-                          : "bg-canvas-subtle text-charcoal-muted"
-                      }`}
-                    >
-                      {post.is_published ? "Published" : "Draft"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await apiFetch(`/cms/posts/${post.id}`, {
-                          method: "DELETE",
-                        });
-                        loadAll();
-                      }}
-                      className="text-charcoal-faint hover:text-red-stat"
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
+                <div key={post.id} className="p-4 space-y-3">
+                  {editingPost?.id === post.id ? (
+                    <form onSubmit={handleUpdatePost} className="space-y-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-purple-brand uppercase tracking-wide">
+                          Editing Article
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setEditingPost(null)}
+                          className="text-xs text-charcoal-muted hover:text-charcoal inline-flex items-center gap-1"
+                        >
+                          <X size={13} /> Cancel
+                        </button>
+                      </div>
+                      <div className="grid sm:grid-cols-3 gap-3">
+                        <input
+                          required
+                          placeholder="Article Title *"
+                          value={editingPost.title}
+                          onChange={(e) =>
+                            setEditingPost({ ...editingPost, title: e.target.value })
+                          }
+                          className="px-3 py-2 text-sm border border-border-light rounded-lg"
+                        />
+                        <input
+                          placeholder="URL Slug"
+                          value={editingPost.slug}
+                          onChange={(e) =>
+                            setEditingPost({ ...editingPost, slug: e.target.value })
+                          }
+                          className="px-3 py-2 text-sm border border-border-light rounded-lg font-mono"
+                        />
+                        <input
+                          placeholder="Cover Image URL (optional)"
+                          value={editingPost.cover_image_url || ""}
+                          onChange={(e) =>
+                            setEditingPost({
+                              ...editingPost,
+                              cover_image_url: e.target.value,
+                            })
+                          }
+                          className="px-3 py-2 text-sm border border-border-light rounded-lg"
+                        />
+                      </div>
+                      <input
+                        placeholder="Short SEO Summary / Excerpt"
+                        value={editingPost.summary || ""}
+                        onChange={(e) =>
+                          setEditingPost({ ...editingPost, summary: e.target.value })
+                        }
+                        className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
+                      />
+                      <textarea
+                        required
+                        rows={5}
+                        placeholder="Full article content (supports HTML)..."
+                        value={editingPost.content_html}
+                        onChange={(e) =>
+                          setEditingPost({
+                            ...editingPost,
+                            content_html: e.target.value,
+                          })
+                        }
+                        className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
+                      />
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <label className="inline-flex items-center gap-2 text-xs text-charcoal-muted cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={editingPost.is_published}
+                            onChange={(e) =>
+                              setEditingPost({
+                                ...editingPost,
+                                is_published: e.target.checked,
+                              })
+                            }
+                            className="accent-purple-brand"
+                          />
+                          Published on public blog
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditingPost(null)}
+                            className="px-3 py-1.5 text-xs font-medium border border-border-light rounded-lg text-charcoal-muted hover:text-charcoal"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={savingPost}
+                            className="px-4 py-1.5 text-xs font-medium bg-purple-brand hover:bg-purple-deep text-white rounded-lg disabled:opacity-50"
+                          >
+                            {savingPost ? "Updating..." : "Save Article Changes"}
+                          </button>
+                        </div>
+                      </div>
+                    </form>
+                  ) : (
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <p className="text-sm font-semibold text-charcoal">
+                          {post.title}
+                        </p>
+                        <p className="text-xs font-mono text-purple-brand">
+                          /blog/{post.slug}
+                        </p>
+                        {post.summary && (
+                          <p className="text-xs text-charcoal-muted mt-0.5">
+                            {post.summary}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => setEditingPost({ ...post })}
+                          title="Edit article"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium border border-border-light text-charcoal hover:border-purple-brand hover:text-purple-brand"
+                        >
+                          <Pencil size={12} /> Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await apiFetch(`/cms/posts/${post.id}`, {
+                              method: "PATCH",
+                              body: JSON.stringify({ is_published: !post.is_published }),
+                            });
+                            loadAll();
+                          }}
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-medium ${
+                            post.is_published
+                              ? "bg-green-stat/10 text-green-stat"
+                              : "bg-canvas-subtle text-charcoal-muted"
+                          }`}
+                        >
+                          {post.is_published ? "Published" : "Draft"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await apiFetch(`/cms/posts/${post.id}`, {
+                              method: "DELETE",
+                            });
+                            loadAll();
+                          }}
+                          className="text-charcoal-faint hover:text-red-stat"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               ))
             )}
@@ -783,9 +992,29 @@ export default function CMSSetup() {
         <div className="grid lg:grid-cols-2 gap-6">
           {/* Hero Sliders */}
           <div className="bg-canvas rounded-xl border border-border-light p-5 space-y-4">
-            <h4 className="text-sm font-semibold text-charcoal">
-              Hero Image Sliders ({settings.sliders_json?.length || 0})
-            </h4>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h4 className="text-sm font-semibold text-charcoal">
+                Hero Image Sliders ({settings.sliders_json?.length || 0})
+              </h4>
+              <label className="flex items-center gap-2 text-xs text-charcoal-muted">
+                <span>Slide Interval (sec):</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={60}
+                  value={settings.slider_interval_seconds ?? 6}
+                  onChange={(e) => {
+                    const val = Math.max(0, Math.min(60, Number(e.target.value) || 0));
+                    setSettings((prev) => ({
+                      ...prev,
+                      slider_interval_seconds: val,
+                    }));
+                  }}
+                  className="w-16 px-2 py-1 text-xs border border-border-light rounded-md text-charcoal bg-canvas"
+                />
+                <span className="text-[11px] text-charcoal-faint">(0 = manual only)</span>
+              </label>
+            </div>
             <div className="space-y-2">
               <input
                 placeholder="Slide Title *"

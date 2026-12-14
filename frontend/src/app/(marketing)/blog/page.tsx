@@ -39,7 +39,7 @@ export default function BlogIndexPage() {
         <div className="p-12 rounded-xl border border-border-light bg-canvas-subtle text-center">
           <Newspaper size={28} className="mx-auto text-charcoal-faint mb-3" />
           <p className="text-sm text-charcoal-muted">
-            No articles published yet. Publish your first article under Website Setup (CMS).
+            No articles published yet. Check back soon for land banking guides, estate news, and investment updates.
           </p>
         </div>
       ) : (
