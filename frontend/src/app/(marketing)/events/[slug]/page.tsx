@@ -80,7 +80,7 @@ function CountdownDisplay({ targetIso, accent }: { targetIso: string; accent: st
       ].map((item) => (
         <div
           key={item.label}
-          className="px-3 py-2.5 rounded-xl bg-black/25 border border-white/15 backdrop-blur-sm"
+          className="px-3 py-2.5 rounded-xl bg-slate-900/90 text-white border border-white/15 backdrop-blur-sm"
         >
           <p className="text-xl sm:text-2xl font-bold font-mono" style={{ color: accent }}>
             {String(item.value).padStart(2, "0")}
@@ -332,9 +332,7 @@ export default function EventDetailPage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Link
             href="/events"
-            className={`inline-flex items-center gap-1.5 text-xs font-medium hover:underline ${
-              theme.isDark ? "text-white/75" : "text-charcoal-muted"
-            }`}
+            className={`inline-flex items-center gap-1.5 text-xs font-medium hover:underline ${theme.backLinkClass}`}
           >
             <ArrowLeft size={14} /> All Events & Campaigns
           </Link>
@@ -349,11 +347,7 @@ export default function EventDetailPage() {
         <div className="grid lg:grid-cols-12 gap-8 items-start">
           {/* Left Pitch / Story Panel */}
           <section
-            className={`lg:col-span-7 rounded-3xl p-8 sm:p-10 space-y-6 border shadow-xl relative overflow-hidden ${
-              theme.storyIsDark
-                ? "text-white border-white/10"
-                : "text-charcoal border-border-light"
-            }`}
+            className={`lg:col-span-7 rounded-3xl p-8 sm:p-10 space-y-6 border shadow-xl relative overflow-hidden ${theme.storyContainerClass}`}
             style={{ background: theme.storyBg }}
           >
             {event.cover_image_url && (
@@ -370,11 +364,7 @@ export default function EventDetailPage() {
             <div className="flex flex-wrap items-center gap-2.5">
               {event.event_date_label && (
                 <span
-                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border ${
-                    theme.storyIsDark
-                      ? "bg-white/10 border-white/20 text-white"
-                      : "bg-canvas-subtle border-border-light text-charcoal"
-                  }`}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border ${theme.storyPillClass}`}
                 >
                   <Calendar size={13} style={{ color: theme.accent }} />
                   {event.event_date_label}
@@ -382,9 +372,7 @@ export default function EventDetailPage() {
               )}
               <span
                 className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold ${
-                  event.is_paid
-                    ? "bg-amber-500/20 text-amber-300 border border-amber-400/30"
-                    : "bg-emerald-500/20 text-emerald-300 border border-emerald-400/30"
+                  event.is_paid ? theme.paidBadgeClass : theme.freeBadgeClass
                 }`}
               >
                 {event.is_paid ? `Ticket: ${fmtNgn(event.ticket_price)}` : "Free Registration"}
@@ -401,11 +389,7 @@ export default function EventDetailPage() {
             </h1>
 
             {event.subtitle && (
-              <p
-                className={`text-base leading-relaxed font-light ${
-                  theme.storyIsDark ? "text-white/80" : "text-charcoal-muted"
-                }`}
-              >
+              <p className={`text-base leading-relaxed font-light ${theme.storyMutedClass}`}>
                 {event.subtitle}
               </p>
             )}
@@ -424,21 +408,13 @@ export default function EventDetailPage() {
                 {event.highlights_json.map((h, idx) => (
                   <div
                     key={idx}
-                    className={`flex items-start gap-4 p-4 rounded-2xl border ${
-                      theme.storyIsDark
-                        ? "bg-white/5 border-white/10"
-                        : "bg-canvas-subtle border-border-light"
-                    }`}
+                    className={`flex items-start gap-4 p-4 rounded-2xl border ${theme.storyCardClass}`}
                   >
                     <span className="text-2xl leading-none shrink-0">{h.icon || "✨"}</span>
                     <div>
                       <h3 className="text-sm font-semibold">{h.title}</h3>
                       {h.description && (
-                        <p
-                          className={`text-xs mt-1 leading-relaxed ${
-                            theme.storyIsDark ? "text-white/75" : "text-charcoal-muted"
-                          }`}
-                        >
+                        <p className={`text-xs mt-1 leading-relaxed ${theme.storyMutedClass}`}>
                           {h.description}
                         </p>
                       )}

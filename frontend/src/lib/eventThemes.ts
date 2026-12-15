@@ -111,11 +111,30 @@ export function getEventThemeStyles(
     storyBg = "linear-gradient(135deg, #1F1238 0%, #2D1854 100%)";
   }
 
+  const storyIsDark = isDark || preset === "crimson_promo";
+
   return {
     accent,
     isDark,
     pageBg,
     storyBg,
-    storyIsDark: isDark || preset === "crimson_promo",
+    storyIsDark,
+    backLinkClass: isDark ? "text-white/80" : "text-slate-600",
+    storyContainerClass: storyIsDark
+      ? "text-white border-white/10"
+      : "text-slate-900 border-slate-200",
+    storyMutedClass: storyIsDark ? "text-white/80" : "text-slate-600",
+    storyCardClass: storyIsDark
+      ? "bg-white/5 border-white/10 text-white"
+      : "bg-slate-50 border-slate-200 text-slate-900",
+    storyPillClass: storyIsDark
+      ? "bg-white/10 border-white/20 text-white"
+      : "bg-slate-100 border-slate-200 text-slate-800",
+    freeBadgeClass: storyIsDark
+      ? "bg-emerald-500/20 text-emerald-300 border border-emerald-400/30"
+      : "bg-emerald-50 text-emerald-700 border border-emerald-200",
+    paidBadgeClass: storyIsDark
+      ? "bg-amber-500/20 text-amber-300 border border-amber-400/30"
+      : "bg-amber-50 text-amber-700 border border-amber-200",
   };
 }
