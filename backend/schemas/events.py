@@ -95,8 +95,34 @@ class PublicEventRegistrationRequest(BaseModel):
 
 
 class VerifyRegistrationRequest(BaseModel):
-    status: Literal["verified", "rejected", "pending"]
+    status: Literal["verified", "rejected", "pending", "cancelled", "free"]
     send_email: bool = True
+    notes: Optional[str] = None
+
+
+class AdminEventRegistrationCreate(BaseModel):
+    full_name: str
+    email: EmailStr
+    phone: Optional[str] = None
+    occupation: Optional[str] = None
+    heard_from: Optional[str] = None
+    referral_code_used: Optional[str] = None
+    referred_by_text: Optional[str] = None
+    payment_status: Literal["free", "pending", "verified", "rejected", "cancelled"] = "free"
+    amount_paid: float = 0.0
+    notes: Optional[str] = None
+
+
+class AdminEventRegistrationUpdate(BaseModel):
+    full_name: Optional[str] = None
+    email: Optional[EmailStr] = None
+    phone: Optional[str] = None
+    occupation: Optional[str] = None
+    heard_from: Optional[str] = None
+    referral_code_used: Optional[str] = None
+    referred_by_text: Optional[str] = None
+    payment_status: Optional[Literal["free", "pending", "verified", "rejected", "cancelled"]] = None
+    amount_paid: Optional[float] = None
     notes: Optional[str] = None
 
 

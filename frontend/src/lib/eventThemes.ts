@@ -55,9 +55,9 @@ export const EVENT_THEME_PRESETS: Record<
   }
 > = {
   drs_purple: {
-    label: "DRS Signature Purple",
-    description: "Matches De Reality Spec corporate branding",
-    defaultAccent: "#6B21A8",
+    label: "DRS Corporate (Blue & Red)",
+    description: "Official De Reality Spec Blue & Crimson branding",
+    defaultAccent: "#003366",
     defaultSurface: "light",
   },
   navy_cyan: {
@@ -69,13 +69,13 @@ export const EVENT_THEME_PRESETS: Record<
   crimson_promo: {
     label: "Bold Crimson Promo",
     description: "High-contrast charcoal & red inspired by Reality Flex",
-    defaultAccent: "#DC2626",
+    defaultAccent: "#CC0000",
     defaultSurface: "dark",
   },
   custom: {
     label: "Custom Color Theme",
     description: "Pick your own accent color and surface mode",
-    defaultAccent: "#7C3AED",
+    defaultAccent: "#2563EB",
     defaultSurface: "dark",
   },
 };
@@ -89,7 +89,7 @@ export function getEventThemeStyles(
     accentColor && /^#[0-9A-Fa-f]{3,8}$/.test(accentColor)
       ? accentColor
       : EVENT_THEME_PRESETS[preset as keyof typeof EVENT_THEME_PRESETS]?.defaultAccent ||
-        "#6B21A8";
+        "#003366";
   const isDark = surfaceMode !== "light";
 
   let pageBg = isDark ? "#0B1120" : "#F8FAFC";
@@ -107,8 +107,8 @@ export function getEventThemeStyles(
       ? "linear-gradient(135deg, #0B1933 0%, #0F294A 100%)"
       : "#FFFFFF";
   } else if (preset === "drs_purple" && isDark) {
-    pageBg = "#140F24";
-    storyBg = "linear-gradient(135deg, #1F1238 0%, #2D1854 100%)";
+    pageBg = "#091326";
+    storyBg = "linear-gradient(135deg, #0B1B3A 0%, #142B59 100%)";
   }
 
   const storyIsDark = isDark || preset === "crimson_promo";

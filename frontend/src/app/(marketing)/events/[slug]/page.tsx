@@ -354,13 +354,18 @@ export default function EventDetailPage() {
             style={{ background: theme.storyBg }}
           >
             {event.cover_image_url && (
-              <div className="h-52 -mx-8 -mt-8 sm:-mx-10 sm:-mt-10 mb-6 overflow-hidden relative">
+              <div className="-mx-8 -mt-8 sm:-mx-10 sm:-mt-10 mb-6 bg-slate-950/85 relative overflow-hidden flex items-center justify-center max-h-[420px]">
+                <img
+                  src={event.cover_image_url}
+                  alt=""
+                  aria-hidden="true"
+                  className="absolute inset-0 w-full h-full object-cover blur-2xl opacity-35 scale-110"
+                />
                 <img
                   src={event.cover_image_url}
                   alt={event.title}
-                  className="w-full h-full object-cover"
+                  className="relative z-10 w-full max-h-[420px] object-contain"
                 />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent" />
               </div>
             )}
 

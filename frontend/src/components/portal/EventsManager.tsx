@@ -17,6 +17,9 @@ import {
   XCircle,
   Palette,
   Send,
+  HardDrive,
+  Upload,
+  UserPlus,
 } from "lucide-react";
 import { apiFetch, BACKEND_ORIGIN } from "@/lib/api";
 import { fmtNgn, fmtDate, downloadCsv } from "@/lib/format";
@@ -37,12 +40,29 @@ interface RegistrationRow {
   referral_code_used?: string | null;
   referrer_display?: string | null;
   referred_by_text?: string | null;
-  payment_status: "free" | "pending" | "verified" | "rejected";
+  payment_status: "free" | "pending" | "verified" | "rejected" | "cancelled";
   amount_paid: number;
   proof_receipts_json: { url: string; amount?: number; reference?: string }[];
   verified_at?: string | null;
   notes?: string | null;
   created_at?: string | null;
+}
+
+interface DriveAssetFile {
+  id: string;
+  name: string;
+  mimeType: string;
+  size?: string;
+  storage?: "google_drive" | "local";
+  proxy_url: string;
+}
+
+function toLocalDateTimeInput(iso?: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 16);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 const DEFAULT_HIGHLIGHTS: EventHighlight[] = [
@@ -57,7 +77,7 @@ const EMPTY_FORM = {
   entry_type: "event" as "event" | "campaign",
   layout_preset: "webinar" as "webinar" | "campaign",
   theme_preset: "drs_purple" as "drs_purple" | "navy_cyan" | "crimson_promo" | "custom",
-  accent_color: "#6B21A8",
+  accent_color: "#003366",
   surface_mode: "light" as "light" | "dark",
   badge_text: "EXCLUSIVE WEBINAR",
   event_date_label: "",
@@ -93,8 +113,31 @@ export default function EventsManager() {
 
   const [selectedEvent, setSelectedEvent] = useState<EventCampaignItem | null>(null);
   const [registrations, setRegistrations] = useState<RegistrationRow[]>([]);
-  const [statusFilter, setStatusFilter] = useState<"all" | "free" | "pending" | "verified" | "rejected">("all");
+  const [statusFilter, setStatusFilter] = useState<
+    "all" | "free" | "pending" | "verified" | "rejected" | "cancelled"
+  >("all");
   const [loadingRegs, setLoadingRegs] = useState(false);
+
+  const [drivePickerTarget, setDrivePickerTarget] = useState<"cover_image_url" | "brochure_url" | null>(null);
+  const [driveFiles, setDriveFiles] = useState<DriveAssetFile[]>([]);
+  const [driveSearch, setDriveSearch] = useState("");
+  const [loadingDrive, setLoadingDrive] = useState(false);
+  const [uploadingAsset, setUploadingAsset] = useState<"cover_image_url" | "brochure_url" | null>(null);
+
+  const [editingReg, setEditingReg] = useState<RegistrationRow | null>(null);
+  const [addRegOpen, setAddRegOpen] = useState(false);
+  const [newReg, setNewReg] = useState({
+    full_name: "",
+    email: "",
+    phone: "",
+    occupation: "",
+    referral_code_used: "",
+    referred_by_text: "",
+    payment_status: "free" as RegistrationRow["payment_status"],
+    amount_paid: "0",
+    notes: "",
+  });
+  const [savingReg, setSavingReg] = useState(false);
 
   const [blastOpen, setBlastOpen] = useState(false);
   const [blastForm, setBlastForm] = useState({ subject: "", body_html: "", audience: "all" });
@@ -142,7 +185,7 @@ export default function EventsManager() {
       surface_mode: ev.surface_mode,
       badge_text: ev.badge_text,
       event_date_label: ev.event_date_label || "",
-      countdown_at: ev.countdown_at ? ev.countdown_at.slice(0, 16) : "",
+      countdown_at: toLocalDateTimeInput(ev.countdown_at),
       show_countdown: ev.show_countdown,
       headline: ev.headline,
       subtitle: ev.subtitle,
@@ -263,6 +306,128 @@ export default function EventsManager() {
     navigator.clipboard.writeText(url);
     setCopiedSlug(slug);
     setTimeout(() => setCopiedSlug(null), 1800);
+  };
+
+  const openDrivePicker = async (target: "cover_image_url" | "brochure_url") => {
+    setDrivePickerTarget(target);
+    setDriveSearch("");
+    setLoadingDrive(true);
+    try {
+      const df = await apiFetch("/storage/drive/files");
+      setDriveFiles(df?.files || []);
+    } catch {
+      setDriveFiles([]);
+    } finally {
+      setLoadingDrive(false);
+    }
+  };
+
+  const handleUploadEventAsset = async (
+    target: "cover_image_url" | "brochure_url",
+    file: File
+  ) => {
+    setUploadingAsset(target);
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("subfolder", target === "cover_image_url" ? "events" : "brochures");
+    fd.append("conflict_action", "rename");
+    try {
+      const res = await apiFetch("/storage/drive/upload", {
+        method: "POST",
+        body: fd,
+      });
+      setForm((prev) => ({ ...prev, [target]: res.url }));
+      notify(
+        "ok",
+        res.storage === "google_drive"
+          ? `Uploaded "${res.filename}" to Google Drive`
+          : `Saved "${res.filename}" locally${res.warning ? ` (${res.warning})` : ""}`
+      );
+    } catch (err: unknown) {
+      notify("err", err instanceof Error ? err.message : "Upload failed");
+    } finally {
+      setUploadingAsset(null);
+    }
+  };
+
+  const handleAddParticipant = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedEvent || savingReg) return;
+    setSavingReg(true);
+    try {
+      await apiFetch(`/events/${selectedEvent.id}/registrations`, {
+        method: "POST",
+        body: JSON.stringify({
+          ...newReg,
+          amount_paid: Number(newReg.amount_paid || 0),
+        }),
+      });
+      notify("ok", "Participant added to event list");
+      setAddRegOpen(false);
+      setNewReg({
+        full_name: "",
+        email: "",
+        phone: "",
+        occupation: "",
+        referral_code_used: "",
+        referred_by_text: "",
+        payment_status: selectedEvent.is_paid ? "verified" : "free",
+        amount_paid: selectedEvent.is_paid ? String(selectedEvent.ticket_price) : "0",
+        notes: "",
+      });
+      const list = await apiFetch(`/events/${selectedEvent.id}/registrations`);
+      setRegistrations(list || []);
+      await loadEvents();
+    } catch (err: unknown) {
+      notify("err", err instanceof Error ? err.message : "Failed to add participant");
+    } finally {
+      setSavingReg(false);
+    }
+  };
+
+  const handleUpdateParticipant = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedEvent || !editingReg || savingReg) return;
+    setSavingReg(true);
+    try {
+      await apiFetch(`/events/registrations/${editingReg.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          full_name: editingReg.full_name,
+          email: editingReg.email,
+          phone: editingReg.phone || null,
+          occupation: editingReg.occupation || null,
+          referral_code_used: editingReg.referral_code_used || null,
+          referred_by_text: editingReg.referred_by_text || null,
+          payment_status: editingReg.payment_status,
+          amount_paid: Number(editingReg.amount_paid || 0),
+          notes: editingReg.notes || null,
+        }),
+      });
+      notify("ok", "Participant record updated");
+      setEditingReg(null);
+      const list = await apiFetch(`/events/${selectedEvent.id}/registrations`);
+      setRegistrations(list || []);
+      await loadEvents();
+    } catch (err: unknown) {
+      notify("err", err instanceof Error ? err.message : "Failed to update participant");
+    } finally {
+      setSavingReg(false);
+    }
+  };
+
+  const handleDeleteParticipant = async (reg: RegistrationRow) => {
+    if (!selectedEvent) return;
+    if (!confirm(`Remove ${reg.full_name} (${reg.email}) from this event?`)) return;
+    try {
+      await apiFetch(`/events/registrations/${reg.id}`, { method: "DELETE" });
+      notify("ok", `Removed ${reg.full_name}`);
+      const list = await apiFetch(`/events/${selectedEvent.id}/registrations`);
+      setRegistrations(list || []);
+      await loadEvents();
+    } catch (err: unknown) {
+      notify("err", err instanceof Error ? err.message : "Failed to delete participant");
+    }
   };
 
   const filteredRegs = registrations.filter(
@@ -554,7 +719,7 @@ export default function EventsManager() {
               })}
             </div>
 
-            <div className="grid sm:grid-cols-4 gap-4 items-end">
+            <div className="grid sm:grid-cols-3 gap-4 items-end">
               <div>
                 <label className="block text-xs font-medium text-charcoal mb-1">
                   Accent Color
@@ -599,16 +764,39 @@ export default function EventsManager() {
                   className="w-full px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
                 />
               </div>
-              <div>
+              <div className="sm:col-span-3">
                 <label className="block text-xs font-medium text-charcoal mb-1">
-                  Cover Image URL (Optional)
+                  Cover Image / Flyer URL (Optional)
                 </label>
-                <input
-                  value={form.cover_image_url}
-                  onChange={(e) => setForm({ ...form, cover_image_url: e.target.value })}
-                  placeholder="/images/hero-estate.jpg"
-                  className="w-full px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
-                />
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    value={form.cover_image_url}
+                    onChange={(e) => setForm({ ...form, cover_image_url: e.target.value })}
+                    placeholder="/images/hero-estate.jpg or select from Drive"
+                    className="flex-1 min-w-[200px] px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => openDrivePicker("cover_image_url")}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium border border-border-light rounded-lg hover:border-purple-brand text-charcoal bg-canvas"
+                  >
+                    <HardDrive size={13} /> Choose from Drive
+                  </button>
+                  <label className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-purple-soft text-purple-brand rounded-lg cursor-pointer hover:bg-purple-brand hover:text-white transition-colors">
+                    <Upload size={13} />
+                    {uploadingAsset === "cover_image_url" ? "Uploading..." : "Upload to Drive"}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) handleUploadEventAsset("cover_image_url", f);
+                        e.target.value = "";
+                      }}
+                    />
+                  </label>
+                </div>
               </div>
             </div>
           </div>
@@ -760,7 +948,7 @@ export default function EventsManager() {
               </label>
             </div>
 
-            <div className="grid sm:grid-cols-3 gap-4">
+            <div className="grid sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-medium text-charcoal mb-1">
                   WhatsApp Group URL (Optional)
@@ -785,16 +973,39 @@ export default function EventsManager() {
                   className="w-full px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
                 />
               </div>
-              <div>
+              <div className="sm:col-span-2">
                 <label className="block text-xs font-medium text-charcoal mb-1">
                   Brochure / Flyer PDF URL (Optional)
                 </label>
-                <input
-                  value={form.brochure_url}
-                  onChange={(e) => setForm({ ...form, brochure_url: e.target.value })}
-                  placeholder="https://..."
-                  className="w-full px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
-                />
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    value={form.brochure_url}
+                    onChange={(e) => setForm({ ...form, brochure_url: e.target.value })}
+                    placeholder="https://... or select/upload to Google Drive"
+                    className="flex-1 min-w-[220px] px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => openDrivePicker("brochure_url")}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium border border-border-light rounded-lg hover:border-purple-brand text-charcoal bg-canvas"
+                  >
+                    <HardDrive size={13} /> Choose from Drive
+                  </button>
+                  <label className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-purple-soft text-purple-brand rounded-lg cursor-pointer hover:bg-purple-brand hover:text-white transition-colors">
+                    <Upload size={13} />
+                    {uploadingAsset === "brochure_url" ? "Uploading..." : "Upload to Drive"}
+                    <input
+                      type="file"
+                      accept=".pdf,image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) handleUploadEventAsset("brochure_url", f);
+                        e.target.value = "";
+                      }}
+                    />
+                  </label>
+                </div>
               </div>
             </div>
 
@@ -923,6 +1134,28 @@ export default function EventsManager() {
               <button
                 type="button"
                 onClick={() => {
+                  setNewReg({
+                    full_name: "",
+                    email: "",
+                    phone: "",
+                    occupation: "",
+                    referral_code_used: "",
+                    referred_by_text: "",
+                    payment_status: selectedEvent.is_paid ? "verified" : "free",
+                    amount_paid: selectedEvent.is_paid
+                      ? String(selectedEvent.ticket_price || 0)
+                      : "0",
+                    notes: "",
+                  });
+                  setAddRegOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium border border-border-light rounded-lg bg-canvas hover:border-purple-brand text-charcoal"
+              >
+                <UserPlus size={13} /> Add Participant
+              </button>
+              <button
+                type="button"
+                onClick={() => {
                   setBlastForm({
                     subject: `Update: ${selectedEvent.title}`,
                     body_html: "",
@@ -963,7 +1196,7 @@ export default function EventsManager() {
 
           <div className="bg-canvas rounded-xl border border-border-light overflow-hidden">
             <div className="px-5 py-3 border-b border-border-faint flex flex-wrap gap-1.5">
-              {(["all", "free", "pending", "verified", "rejected"] as const).map((st) => (
+              {(["all", "free", "pending", "verified", "cancelled", "rejected"] as const).map((st) => (
                 <button
                   key={st}
                   onClick={() => setStatusFilter(st)}
@@ -1064,8 +1297,8 @@ export default function EventsManager() {
                           </span>
                         </td>
                         <td className="px-4 py-3">
-                          {selectedEvent.is_paid && r.payment_status !== "verified" && (
-                            <div className="flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {selectedEvent.is_paid && r.payment_status !== "verified" && (
                               <button
                                 type="button"
                                 onClick={() => handleVerifyReg(r.id, "verified")}
@@ -1074,17 +1307,34 @@ export default function EventsManager() {
                               >
                                 <CheckCircle2 size={12} /> Verify
                               </button>
-                              {r.payment_status !== "rejected" && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleVerifyReg(r.id, "rejected")}
-                                  className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium bg-red-stat/10 text-red-stat rounded-md hover:bg-red-stat hover:text-white transition-colors"
-                                >
-                                  <XCircle size={12} />
-                                </button>
-                              )}
-                            </div>
-                          )}
+                            )}
+                            {selectedEvent.is_paid && r.payment_status === "pending" && (
+                              <button
+                                type="button"
+                                onClick={() => handleVerifyReg(r.id, "rejected")}
+                                title="Reject payment"
+                                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium bg-red-stat/10 text-red-stat rounded-md hover:bg-red-stat hover:text-white transition-colors"
+                              >
+                                <XCircle size={12} />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setEditingReg({ ...r })}
+                              title="Edit participant or mark cancelled"
+                              className="inline-flex items-center gap-1 px-2 py-1 text-xs border border-border-light rounded-md text-charcoal hover:border-purple-brand hover:text-purple-brand"
+                            >
+                              <Pencil size={12} /> Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteParticipant(r)}
+                              title="Remove participant & release slot"
+                              className="p-1 text-charcoal-faint hover:text-red-stat"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -1162,6 +1412,320 @@ export default function EventsManager() {
                   className="px-4 py-2 text-xs font-medium bg-purple-brand text-white rounded-lg disabled:opacity-50"
                 >
                   {sendingBlast ? "Sending..." : "Send Email Blast"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Drive File Picker Modal */}
+      {drivePickerTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+          <div className="w-full max-w-2xl bg-canvas rounded-2xl border border-border-light shadow-xl overflow-hidden flex flex-col max-h-[80vh]">
+            <div className="px-6 py-4 border-b border-border-faint flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-charcoal flex items-center gap-2">
+                <HardDrive size={15} className="text-purple-brand" />
+                Select{" "}
+                {drivePickerTarget === "cover_image_url"
+                  ? "Cover Image / Flyer"
+                  : "Brochure / Flyer PDF"}{" "}
+                from Google Drive
+              </h3>
+              <button
+                type="button"
+                onClick={() => setDrivePickerTarget(null)}
+                className="text-charcoal-faint"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="p-4 border-b border-border-faint">
+              <input
+                value={driveSearch}
+                onChange={(e) => setDriveSearch(e.target.value)}
+                placeholder="Search Drive files by filename..."
+                className="w-full px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+              />
+            </div>
+            <div className="p-4 overflow-y-auto flex-1 divide-y divide-border-faint">
+              {loadingDrive ? (
+                <p className="py-10 text-center text-sm text-charcoal-muted">
+                  Loading Drive files...
+                </p>
+              ) : (
+                driveFiles
+                  .filter(
+                    (f) =>
+                      !driveSearch.trim() ||
+                      f.name.toLowerCase().includes(driveSearch.toLowerCase())
+                  )
+                  .map((f) => (
+                    <div
+                      key={f.id}
+                      className="py-3 flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-charcoal truncate">
+                          {f.name}
+                        </p>
+                        <p className="text-[11px] text-charcoal-faint">
+                          {f.mimeType} · {f.storage === "google_drive" ? "Google Drive" : "Local"}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setForm((prev) => ({
+                            ...prev,
+                            [drivePickerTarget]: f.proxy_url,
+                          }));
+                          setDrivePickerTarget(null);
+                        }}
+                        className="px-3 py-1.5 text-xs font-medium bg-purple-brand text-white rounded-lg shrink-0"
+                      >
+                        Select
+                      </button>
+                    </div>
+                  ))
+              )}
+              {!loadingDrive && driveFiles.length === 0 && (
+                <p className="py-10 text-center text-sm text-charcoal-muted">
+                  No files found in Drive yet. Use &ldquo;Upload to Drive&rdquo; to add one.
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add Participant Modal */}
+      {addRegOpen && selectedEvent && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+          <div className="w-full max-w-lg bg-canvas rounded-2xl border border-border-light shadow-xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-border-faint flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-charcoal">
+                Add Participant — {selectedEvent.title}
+              </h3>
+              <button type="button" onClick={() => setAddRegOpen(false)}>
+                <X size={16} />
+              </button>
+            </div>
+            <form onSubmit={handleAddParticipant} className="p-6 space-y-3">
+              <div className="grid sm:grid-cols-2 gap-3">
+                <input
+                  required
+                  placeholder="Full Name *"
+                  value={newReg.full_name}
+                  onChange={(e) => setNewReg({ ...newReg, full_name: e.target.value })}
+                  className="px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+                />
+                <input
+                  required
+                  type="email"
+                  placeholder="Email *"
+                  value={newReg.email}
+                  onChange={(e) => setNewReg({ ...newReg, email: e.target.value })}
+                  className="px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+                />
+                <input
+                  placeholder="Phone"
+                  value={newReg.phone}
+                  onChange={(e) => setNewReg({ ...newReg, phone: e.target.value })}
+                  className="px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+                />
+                <input
+                  placeholder="Occupation"
+                  value={newReg.occupation}
+                  onChange={(e) => setNewReg({ ...newReg, occupation: e.target.value })}
+                  className="px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+                />
+                <input
+                  placeholder="Referral Code (optional)"
+                  value={newReg.referral_code_used}
+                  onChange={(e) =>
+                    setNewReg({ ...newReg, referral_code_used: e.target.value.toUpperCase() })
+                  }
+                  className="px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas font-mono"
+                />
+                <input
+                  placeholder="Typed Referrer (optional)"
+                  value={newReg.referred_by_text}
+                  onChange={(e) =>
+                    setNewReg({ ...newReg, referred_by_text: e.target.value })
+                  }
+                  className="px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+                />
+                <select
+                  value={newReg.payment_status}
+                  onChange={(e) =>
+                    setNewReg({
+                      ...newReg,
+                      payment_status: e.target.value as RegistrationRow["payment_status"],
+                    })
+                  }
+                  className="px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+                >
+                  <option value="free">Free</option>
+                  <option value="pending">Pending</option>
+                  <option value="verified">Verified</option>
+                  <option value="cancelled">Cancelled</option>
+                  <option value="rejected">Rejected</option>
+                </select>
+                <input
+                  type="number"
+                  min={0}
+                  placeholder="Amount Paid (₦)"
+                  value={newReg.amount_paid}
+                  onChange={(e) => setNewReg({ ...newReg, amount_paid: e.target.value })}
+                  className="px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+                />
+              </div>
+              <input
+                placeholder="Notes (optional)"
+                value={newReg.notes}
+                onChange={(e) => setNewReg({ ...newReg, notes: e.target.value })}
+                className="w-full px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+              />
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setAddRegOpen(false)}
+                  className="px-4 py-2 text-xs border border-border-light rounded-lg"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingReg}
+                  className="px-4 py-2 text-xs font-medium bg-purple-brand text-white rounded-lg disabled:opacity-50"
+                >
+                  {savingReg ? "Adding..." : "Add Participant"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Participant Modal */}
+      {editingReg && selectedEvent && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+          <div className="w-full max-w-lg bg-canvas rounded-2xl border border-border-light shadow-xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-border-faint flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-charcoal">
+                Edit Participant — {editingReg.full_name}
+              </h3>
+              <button type="button" onClick={() => setEditingReg(null)}>
+                <X size={16} />
+              </button>
+            </div>
+            <form onSubmit={handleUpdateParticipant} className="p-6 space-y-3">
+              <div className="grid sm:grid-cols-2 gap-3">
+                <input
+                  required
+                  placeholder="Full Name *"
+                  value={editingReg.full_name}
+                  onChange={(e) =>
+                    setEditingReg({ ...editingReg, full_name: e.target.value })
+                  }
+                  className="px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+                />
+                <input
+                  required
+                  type="email"
+                  placeholder="Email *"
+                  value={editingReg.email}
+                  onChange={(e) =>
+                    setEditingReg({ ...editingReg, email: e.target.value })
+                  }
+                  className="px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+                />
+                <input
+                  placeholder="Phone"
+                  value={editingReg.phone || ""}
+                  onChange={(e) =>
+                    setEditingReg({ ...editingReg, phone: e.target.value })
+                  }
+                  className="px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+                />
+                <input
+                  placeholder="Occupation"
+                  value={editingReg.occupation || ""}
+                  onChange={(e) =>
+                    setEditingReg({ ...editingReg, occupation: e.target.value })
+                  }
+                  className="px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+                />
+                <input
+                  placeholder="Referral Code"
+                  value={editingReg.referral_code_used || ""}
+                  onChange={(e) =>
+                    setEditingReg({
+                      ...editingReg,
+                      referral_code_used: e.target.value.toUpperCase(),
+                    })
+                  }
+                  className="px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas font-mono"
+                />
+                <input
+                  placeholder="Typed Referrer"
+                  value={editingReg.referred_by_text || ""}
+                  onChange={(e) =>
+                    setEditingReg({ ...editingReg, referred_by_text: e.target.value })
+                  }
+                  className="px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+                />
+                <select
+                  value={editingReg.payment_status}
+                  onChange={(e) =>
+                    setEditingReg({
+                      ...editingReg,
+                      payment_status: e.target.value as RegistrationRow["payment_status"],
+                    })
+                  }
+                  className="px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+                >
+                  <option value="free">Free</option>
+                  <option value="pending">Pending</option>
+                  <option value="verified">Verified</option>
+                  <option value="cancelled">Cancelled (Not Interested / Frees Slot)</option>
+                  <option value="rejected">Rejected (Frees Slot)</option>
+                </select>
+                <input
+                  type="number"
+                  min={0}
+                  placeholder="Amount Paid (₦)"
+                  value={editingReg.amount_paid}
+                  onChange={(e) =>
+                    setEditingReg({
+                      ...editingReg,
+                      amount_paid: Number(e.target.value) || 0,
+                    })
+                  }
+                  className="px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+                />
+              </div>
+              <input
+                placeholder="Notes (e.g. withdrew / duplicate)"
+                value={editingReg.notes || ""}
+                onChange={(e) => setEditingReg({ ...editingReg, notes: e.target.value })}
+                className="w-full px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+              />
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingReg(null)}
+                  className="px-4 py-2 text-xs border border-border-light rounded-lg"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingReg}
+                  className="px-4 py-2 text-xs font-medium bg-purple-brand text-white rounded-lg disabled:opacity-50"
+                >
+                  {savingReg ? "Saving..." : "Save Participant Changes"}
                 </button>
               </div>
             </form>

@@ -62,11 +62,17 @@ export default async function PublicEventsPage() {
               className="group bg-canvas rounded-2xl border border-border-light overflow-hidden hover:border-purple-brand/50 hover:shadow-lg transition-all flex flex-col"
             >
               {ev.cover_image_url ? (
-                <div className="h-44 overflow-hidden bg-canvas-subtle">
+                <div className="h-48 relative overflow-hidden bg-slate-900/90 flex items-center justify-center">
+                  <img
+                    src={ev.cover_image_url}
+                    alt=""
+                    aria-hidden="true"
+                    className="absolute inset-0 w-full h-full object-cover blur-xl opacity-35 scale-110"
+                  />
                   <img
                     src={ev.cover_image_url}
                     alt={ev.title}
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                    className="relative z-10 max-w-full max-h-full object-contain group-hover:scale-[1.03] transition-transform duration-500"
                   />
                 </div>
               ) : (
