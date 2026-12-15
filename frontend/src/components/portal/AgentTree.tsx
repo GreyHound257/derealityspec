@@ -566,6 +566,32 @@ export default function AgentTree() {
                             </button>
                             <button
                               type="button"
+                              onClick={async () => {
+                                try {
+                                  const sep = sharePath.includes("?") ? "&" : "?";
+                                  const target_path = `${sharePath}${sep}ref=${r.referral_code}`;
+                                  const res = await apiFetch("/short-links/", {
+                                    method: "POST",
+                                    body: JSON.stringify({
+                                      target_path,
+                                      label: `${r.full_name} (${r.referral_code})`,
+                                      reuse_existing: true,
+                                    }),
+                                  });
+                                  const shortUrl = `${window.location.origin}/s/${res.code}`;
+                                  navigator.clipboard.writeText(shortUrl);
+                                  notify("ok", `Copied short referral link: ${shortUrl}`);
+                                } catch (err: unknown) {
+                                  notify("err", err instanceof Error ? err.message : "Could not shorten link");
+                                }
+                              }}
+                              title="Generate & copy short /s/... link"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs border border-border-light rounded-md hover:border-purple-brand hover:text-purple-brand"
+                            >
+                              <Link2 size={12} /> Short Link
+                            </button>
+                            <button
+                              type="button"
                               disabled={sendingId === r.id}
                               onClick={async () => {
                                 setSendingId(r.id);

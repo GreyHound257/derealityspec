@@ -527,3 +527,20 @@ class EventRegistration(Base):
     referrer_user = relationship("User", foreign_keys=[referrer_user_id])
     external_referrer = relationship("ExternalReferrer", foreign_keys=[external_referrer_id])
     verified_by = relationship("User", foreign_keys=[verified_by_id])
+
+
+class ShortLink(Base):
+    __tablename__ = "short_links"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    code = Column(String, unique=True, index=True, nullable=False)
+    target_path = Column(Text, nullable=False)
+    label = Column(String, nullable=True)
+    event_id = Column(UUID(as_uuid=True), ForeignKey("events_campaigns.id", ondelete="SET NULL"), nullable=True)
+    clicks = Column(Integer, default=0, nullable=False, server_default="0")
+    is_active = Column(Boolean, default=True, nullable=False, server_default="true")
+    created_by_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    event = relationship("EventCampaign")
+    created_by = relationship("User", foreign_keys=[created_by_id])

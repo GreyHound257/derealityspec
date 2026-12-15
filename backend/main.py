@@ -26,6 +26,7 @@ from routers import (
     storage,
     referrals,
     events,
+    short_links,
 )
 
 
@@ -108,6 +109,7 @@ app.include_router(cms.router, prefix=API_V1_STR + "/cms", tags=["cms"])
 app.include_router(storage.router, prefix=API_V1_STR + "/storage", tags=["storage"])
 app.include_router(referrals.router, prefix=API_V1_STR + "/referrals", tags=["referrals"])
 app.include_router(events.router, prefix=API_V1_STR + "/events", tags=["events"])
+app.include_router(short_links.router, prefix=API_V1_STR + "/short-links", tags=["short-links"])
 
 
 @app.get("/")

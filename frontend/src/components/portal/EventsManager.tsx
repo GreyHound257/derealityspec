@@ -20,6 +20,7 @@ import {
   HardDrive,
   Upload,
   UserPlus,
+  Link2,
 } from "lucide-react";
 import { apiFetch, BACKEND_ORIGIN } from "@/lib/api";
 import { fmtNgn, fmtDate, downloadCsv } from "@/lib/format";
@@ -142,6 +143,14 @@ export default function EventsManager() {
   const [blastOpen, setBlastOpen] = useState(false);
   const [blastForm, setBlastForm] = useState({ subject: "", body_html: "", audience: "all" });
   const [sendingBlast, setSendingBlast] = useState(false);
+
+  const [shortModalEvent, setShortModalEvent] = useState<EventCampaignItem | null>(null);
+  const [shortLinks, setShortLinks] = useState<
+    { id: string; code: string; target_path: string; clicks: number; is_active: boolean }[]
+  >([]);
+  const [shortCustomCode, setShortCustomCode] = useState("");
+  const [shortRefCode, setShortRefCode] = useState("");
+  const [creatingShort, setCreatingShort] = useState(false);
 
   const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
@@ -306,6 +315,50 @@ export default function EventsManager() {
     navigator.clipboard.writeText(url);
     setCopiedSlug(slug);
     setTimeout(() => setCopiedSlug(null), 1800);
+  };
+
+  const openShortener = async (ev: EventCampaignItem) => {
+    setShortModalEvent(ev);
+    setShortCustomCode("");
+    setShortRefCode("");
+    try {
+      const list = await apiFetch(`/short-links/?event_id=${ev.id}`);
+      setShortLinks(list || []);
+    } catch {
+      setShortLinks([]);
+    }
+  };
+
+  const handleCreateShortLink = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!shortModalEvent || creatingShort) return;
+    setCreatingShort(true);
+    try {
+      const refSuffix = shortRefCode.trim()
+        ? `?ref=${encodeURIComponent(shortRefCode.trim().toUpperCase())}`
+        : "";
+      const target_path = `/events/${shortModalEvent.slug}${refSuffix}`;
+      const res = await apiFetch("/short-links/", {
+        method: "POST",
+        body: JSON.stringify({
+          target_path,
+          code: shortCustomCode.trim() || null,
+          label: shortModalEvent.title,
+          event_id: shortModalEvent.id,
+          reuse_existing: !shortCustomCode.trim(),
+        }),
+      });
+      const fullShort = `${window.location.origin}/s/${res.code}`;
+      navigator.clipboard.writeText(fullShort);
+      notify("ok", `Copied short link: ${fullShort}`);
+      setShortCustomCode("");
+      const list = await apiFetch(`/short-links/?event_id=${shortModalEvent.id}`);
+      setShortLinks(list || []);
+    } catch (err: unknown) {
+      notify("err", err instanceof Error ? err.message : "Could not create short link");
+    } finally {
+      setCreatingShort(false);
+    }
   };
 
   const openDrivePicker = async (target: "cover_image_url" | "brochure_url") => {
@@ -579,6 +632,13 @@ export default function EventsManager() {
                         <Copy size={12} />
                       )}
                       {copiedSlug === ev.slug ? "Copied" : "Copy Link"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openShortener(ev)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border border-border-light rounded-lg hover:border-purple-brand text-charcoal"
+                    >
+                      <Link2 size={12} /> Short Link
                     </button>
                     <a
                       href={`/events/${ev.slug}`}
@@ -1729,6 +1789,106 @@ export default function EventsManager() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {/* Optional Short Link Modal */}
+      {shortModalEvent && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+          <div className="w-full max-w-lg bg-canvas rounded-2xl border border-border-light shadow-xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-border-faint flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-charcoal flex items-center gap-2">
+                <Link2 size={15} className="text-purple-brand" />
+                Short Link — {shortModalEvent.title}
+              </h3>
+              <button type="button" onClick={() => setShortModalEvent(null)}>
+                <X size={16} />
+              </button>
+            </div>
+            <div className="p-6 space-y-4">
+              <form onSubmit={handleCreateShortLink} className="space-y-3">
+                <p className="text-xs text-charcoal-muted">
+                  Long URL: <span className="font-mono">/events/{shortModalEvent.slug}</span>
+                </p>
+                <div className="grid sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] text-charcoal-muted mb-1">
+                      Custom Alias (optional, blank = auto)
+                    </label>
+                    <input
+                      value={shortCustomCode}
+                      onChange={(e) => setShortCustomCode(e.target.value)}
+                      placeholder="e.g. wealth27"
+                      className="w-full px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-charcoal-muted mb-1">
+                      Attach Referral Code (optional)
+                    </label>
+                    <input
+                      value={shortRefCode}
+                      onChange={(e) => setShortRefCode(e.target.value.toUpperCase())}
+                      placeholder="e.g. DRS-REF-XXXX"
+                      className="w-full px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas font-mono"
+                    />
+                  </div>
+                </div>
+                <button
+                  type="submit"
+                  disabled={creatingShort}
+                  className="w-full py-2 text-xs font-semibold bg-purple-brand text-white rounded-lg disabled:opacity-50"
+                >
+                  {creatingShort ? "Generating..." : "Create & Copy Short Link (/s/...)"}
+                </button>
+              </form>
+
+              {shortLinks.length > 0 && (
+                <div className="border-t border-border-faint pt-3 space-y-2 max-h-56 overflow-y-auto">
+                  <p className="text-[11px] uppercase tracking-wider font-semibold text-charcoal-faint">
+                    Existing Short Links
+                  </p>
+                  {shortLinks.map((sl) => (
+                    <div
+                      key={sl.id}
+                      className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-canvas-subtle text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-mono font-semibold text-purple-brand">
+                          /s/{sl.code}
+                        </p>
+                        <p className="text-[11px] text-charcoal-muted truncate">
+                          → {sl.target_path} · {sl.clicks} clicks
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const url = `${window.location.origin}/s/${sl.code}`;
+                            navigator.clipboard.writeText(url);
+                            notify("ok", `Copied ${url}`);
+                          }}
+                          className="px-2.5 py-1 border border-border-light rounded text-[11px] hover:border-purple-brand"
+                        >
+                          Copy
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await apiFetch(`/short-links/${sl.id}`, { method: "DELETE" });
+                            setShortLinks((prev) => prev.filter((item) => item.id !== sl.id));
+                          }}
+                          className="p-1 text-charcoal-faint hover:text-red-stat"
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
