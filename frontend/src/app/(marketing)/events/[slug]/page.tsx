@@ -325,8 +325,11 @@ export default function EventDetailPage() {
 
   return (
     <main
-      className="pt-24 pb-20 px-6 min-h-screen transition-colors"
-      style={{ backgroundColor: theme.pageBg }}
+      className="pt-24 pb-20 px-6 min-h-screen text-charcoal transition-colors"
+      style={{
+        backgroundColor: theme.pageBg,
+        ...(theme.scopedCssVars as React.CSSProperties),
+      }}
     >
       <div className="max-w-6xl mx-auto space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">

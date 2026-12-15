@@ -113,12 +113,33 @@ export function getEventThemeStyles(
 
   const storyIsDark = isDark || preset === "crimson_promo";
 
+  const scopedCssVars: Record<string, string> = isDark
+    ? {
+        "--drs-canvas": "15 23 42",
+        "--drs-canvas-subtle": "30 41 59",
+        "--drs-border-light": "51 65 85",
+        "--drs-border-faint": "30 41 59",
+        "--drs-charcoal": "241 245 249",
+        "--drs-charcoal-muted": "148 163 184",
+        "--drs-charcoal-faint": "100 116 139",
+      }
+    : {
+        "--drs-canvas": "255 255 255",
+        "--drs-canvas-subtle": "248 250 252",
+        "--drs-border-light": "226 232 240",
+        "--drs-border-faint": "241 245 249",
+        "--drs-charcoal": "15 23 42",
+        "--drs-charcoal-muted": "71 85 105",
+        "--drs-charcoal-faint": "148 163 184",
+      };
+
   return {
     accent,
     isDark,
     pageBg,
     storyBg,
     storyIsDark,
+    scopedCssVars,
     backLinkClass: isDark ? "text-white/80" : "text-slate-600",
     storyContainerClass: storyIsDark
       ? "text-white border-white/10"
