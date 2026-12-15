@@ -15,6 +15,11 @@ import {
 import { apiFetch } from "@/lib/api";
 import { fmtNgn } from "@/lib/format";
 import { getReferralCookie, setReferralCookie } from "@/components/landing/ReferralTracker";
+import {
+  lookupReferralCode,
+  validateEmailWithTypoCheck,
+  type ReferralLookupResult,
+} from "@/lib/referralHelpers";
 
 interface PublicSizeOption {
   label: string;
@@ -50,6 +55,7 @@ export default function PublicRegisterPage() {
     phone: "",
     address: "",
     referral_code: "",
+    referred_by_text: "",
     estate_id: "",
     purpose: "Purchase Land / Outright",
     size_option_key: "",
@@ -57,6 +63,7 @@ export default function PublicRegisterPage() {
     preferred_package: "",
   });
 
+  const [referralMatch, setReferralMatch] = useState<ReferralLookupResult>({ found: false });
   const [proofReceipts, setProofReceipts] = useState<ProofReceiptDraft[]>([]);
   const [uploading, setUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -86,6 +93,18 @@ export default function PublicRegisterPage() {
       .catch(() => {})
       .finally(() => setLoadingEstates(false));
   }, []);
+
+  useEffect(() => {
+    const code = form.referral_code.trim();
+    if (code.length < 3) {
+      setReferralMatch({ found: false });
+      return;
+    }
+    const timer = setTimeout(() => {
+      lookupReferralCode(code).then(setReferralMatch);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [form.referral_code]);
 
   const selectedEstate = estates.find((e) => e.id === form.estate_id) || null;
   const sizeOptions = selectedEstate?.size_options || [];
@@ -174,6 +193,7 @@ export default function PublicRegisterPage() {
           phone: form.phone || null,
           address: form.address || null,
           referral_code: form.referral_code || null,
+          referred_by_text: form.referred_by_text.trim() || null,
           estate_id: form.estate_id || null,
           purpose: form.purpose,
           preferred_size_sqm: form.preferred_size_sqm
@@ -274,18 +294,39 @@ export default function PublicRegisterPage() {
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-charcoal mb-1">
-                    Agent Referral Code (Optional)
+                    Referral Code (Optional)
                   </label>
                   <input
                     value={form.referral_code}
                     onChange={(e) =>
-                      setForm({ ...form, referral_code: e.target.value })
+                      setForm({ ...form, referral_code: e.target.value.toUpperCase() })
                     }
-                    placeholder="e.g. DRS-MKT-01"
+                    placeholder="e.g. DRS-MKT-01 or DRS-REF-XXXX"
                     className="w-full px-3.5 py-2.5 text-sm border border-border-light rounded-lg font-mono"
                   />
+                  {referralMatch.found && (
+                    <p className="text-[11px] text-green-stat mt-1 font-medium">
+                      Connected with {referralMatch.name} ({referralMatch.code})
+                    </p>
+                  )}
                 </div>
               </div>
+
+              {!referralMatch.found && (
+                <div>
+                  <label className="block text-xs font-medium text-charcoal mb-1">
+                    Or Name / Phone of Who Referred You (Optional — if you don&apos;t have a code)
+                  </label>
+                  <input
+                    value={form.referred_by_text}
+                    onChange={(e) =>
+                      setForm({ ...form, referred_by_text: e.target.value })
+                    }
+                    placeholder="e.g. Chidi Okafor (0803...)"
+                    className="w-full px-3.5 py-2.5 text-sm border border-border-light rounded-lg"
+                  />
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-medium text-charcoal mb-1">
@@ -325,6 +366,11 @@ export default function PublicRegisterPage() {
                 onClick={() => {
                   if (!form.full_name.trim() || !form.email.trim()) {
                     setError("Please provide your full name and email address.");
+                    return;
+                  }
+                  const emailErr = validateEmailWithTypoCheck(form.email);
+                  if (emailErr) {
+                    setError(emailErr);
                     return;
                   }
                   setError("");

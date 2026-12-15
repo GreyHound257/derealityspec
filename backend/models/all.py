@@ -123,11 +123,14 @@ class Client(Base):
     next_of_kin_address = Column(String, nullable=True)
     dob = Column(String, nullable=True)
     referred_by_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    external_referrer_id = Column(UUID(as_uuid=True), ForeignKey("external_referrers.id"), nullable=True)
+    referred_by_text = Column(String, nullable=True)
     estate_id = Column(UUID(as_uuid=True), ForeignKey("estates.id"), nullable=True)
     status = Column(Enum(ClientStatus), default=ClientStatus.REGISTERED, nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     referred_by = relationship("User", foreign_keys=[referred_by_id])
+    external_referrer = relationship("ExternalReferrer", foreign_keys=[external_referrer_id])
     estate = relationship("Estate")
 
 
@@ -437,3 +440,90 @@ class CmsPage(Base):
     submissions = Column(JSONB, default=list, nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
+
+
+class ExternalReferrer(Base):
+    __tablename__ = "external_referrers"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    full_name = Column(String, nullable=False)
+    email = Column(String, unique=True, index=True, nullable=False)
+    phone = Column(String, nullable=True)
+    referral_code = Column(String, unique=True, index=True, nullable=False)
+    notes = Column(Text, nullable=True)
+    is_active = Column(Boolean, default=True, nullable=False, server_default="true")
+    created_by_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    created_by = relationship("User", foreign_keys=[created_by_id])
+
+
+class EventCampaign(Base):
+    __tablename__ = "events_campaigns"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    title = Column(String, nullable=False)
+    slug = Column(String, unique=True, index=True, nullable=False)
+    entry_type = Column(String, default="event", nullable=False, server_default="event")  # event | campaign
+    layout_preset = Column(String, default="webinar", nullable=False, server_default="webinar")  # webinar | campaign
+    theme_preset = Column(String, default="drs_purple", nullable=False, server_default="drs_purple")  # drs_purple | navy_cyan | crimson_promo | custom
+    accent_color = Column(String, default="#6B21A8", nullable=False, server_default="#6B21A8")
+    surface_mode = Column(String, default="dark", nullable=False, server_default="dark")  # light | dark
+    badge_text = Column(String, default="EXCLUSIVE EVENT", nullable=False, server_default="EXCLUSIVE EVENT")
+    event_date_label = Column(String, nullable=True)
+    countdown_at = Column(DateTime(timezone=True), nullable=True)
+    show_countdown = Column(Boolean, default=False, nullable=False, server_default="false")
+    headline = Column(String, nullable=False)
+    subtitle = Column(Text, default="", nullable=False, server_default="")
+    cover_image_url = Column(String, nullable=True)
+    highlights_json = Column(JSONB, default=list, nullable=False, server_default="[]")
+    is_paid = Column(Boolean, default=False, nullable=False, server_default="false")
+    ticket_price = Column(Float, default=0.0, nullable=False, server_default="0")
+    max_slots = Column(Integer, nullable=True)
+    whatsapp_group_url = Column(String, nullable=True)
+    meeting_url = Column(String, nullable=True)
+    brochure_url = Column(String, nullable=True)
+    auto_email_enabled = Column(Boolean, default=True, nullable=False, server_default="true")
+    email_subject = Column(String, nullable=True)
+    email_body_html = Column(Text, nullable=True)
+    require_occupation = Column(Boolean, default=True, nullable=False, server_default="true")
+    require_heard_from = Column(Boolean, default=True, nullable=False, server_default="true")
+    enable_referral_step = Column(Boolean, default=True, nullable=False, server_default="true")
+    estate_id = Column(UUID(as_uuid=True), ForeignKey("estates.id"), nullable=True)
+    show_on_website = Column(Boolean, default=True, nullable=False, server_default="true")
+    is_published = Column(Boolean, default=True, nullable=False, server_default="true")
+    created_by_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), onupdate=func.now())
+
+    estate = relationship("Estate")
+    created_by = relationship("User", foreign_keys=[created_by_id])
+    registrations = relationship("EventRegistration", back_populates="event", cascade="all, delete-orphan")
+
+
+class EventRegistration(Base):
+    __tablename__ = "event_registrations"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    event_id = Column(UUID(as_uuid=True), ForeignKey("events_campaigns.id", ondelete="CASCADE"), nullable=False, index=True)
+    full_name = Column(String, nullable=False)
+    email = Column(String, index=True, nullable=False)
+    phone = Column(String, nullable=True)
+    occupation = Column(String, nullable=True)
+    heard_from = Column(String, nullable=True)
+    referral_code_used = Column(String, nullable=True)
+    referrer_user_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    external_referrer_id = Column(UUID(as_uuid=True), ForeignKey("external_referrers.id"), nullable=True)
+    referred_by_text = Column(String, nullable=True)
+    payment_status = Column(String, default="free", nullable=False, server_default="free")  # free | pending | verified | rejected
+    amount_paid = Column(Float, default=0.0, nullable=False, server_default="0")
+    proof_receipts_json = Column(JSONB, default=list, nullable=False, server_default="[]")
+    verified_by_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    verified_at = Column(DateTime(timezone=True), nullable=True)
+    notes = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    event = relationship("EventCampaign", back_populates="registrations")
+    referrer_user = relationship("User", foreign_keys=[referrer_user_id])
+    external_referrer = relationship("ExternalReferrer", foreign_keys=[external_referrer_id])
+    verified_by = relationship("User", foreign_keys=[verified_by_id])

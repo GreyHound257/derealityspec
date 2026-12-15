@@ -52,7 +52,13 @@ def _serialize_client(c: Client) -> ClientResponse:
         next_of_kin_address=c.next_of_kin_address,
         dob=c.dob,
         referred_by_id=c.referred_by_id,
-        referred_by_name=c.referred_by.full_name if c.referred_by else None,
+        referred_by_name=(
+            c.referred_by.full_name
+            if c.referred_by
+            else (c.external_referrer.full_name if c.external_referrer else c.referred_by_text)
+        ),
+        external_referrer_id=c.external_referrer_id,
+        referred_by_text=c.referred_by_text,
         estate_id=c.estate_id,
         estate_name=c.estate.name if c.estate else None,
         status=c.status,
@@ -69,7 +75,11 @@ async def list_clients(
 ):
     result = await db.execute(
         select(Client)
-        .options(selectinload(Client.referred_by), selectinload(Client.estate))
+        .options(
+            selectinload(Client.referred_by),
+            selectinload(Client.external_referrer),
+            selectinload(Client.estate),
+        )
         .order_by(Client.created_at.desc())
         .offset(skip)
         .limit(limit)
@@ -276,7 +286,11 @@ async def create_client(
 
     res = await db.execute(
         select(Client)
-        .options(selectinload(Client.referred_by), selectinload(Client.estate))
+        .options(
+            selectinload(Client.referred_by),
+            selectinload(Client.external_referrer),
+            selectinload(Client.estate),
+        )
         .where(Client.id == new_client.id)
     )
     return _serialize_client(res.scalars().first())
@@ -290,7 +304,11 @@ async def get_client(
 ):
     result = await db.execute(
         select(Client)
-        .options(selectinload(Client.referred_by), selectinload(Client.estate))
+        .options(
+            selectinload(Client.referred_by),
+            selectinload(Client.external_referrer),
+            selectinload(Client.estate),
+        )
         .where(Client.id == client_id)
     )
     client = result.scalars().first()
@@ -319,7 +337,11 @@ async def update_client(
 
     res = await db.execute(
         select(Client)
-        .options(selectinload(Client.referred_by), selectinload(Client.estate))
+        .options(
+            selectinload(Client.referred_by),
+            selectinload(Client.external_referrer),
+            selectinload(Client.estate),
+        )
         .where(Client.id == client_id)
     )
     return _serialize_client(res.scalars().first())
@@ -343,7 +365,11 @@ async def update_client_status(
 
     res = await db.execute(
         select(Client)
-        .options(selectinload(Client.referred_by), selectinload(Client.estate))
+        .options(
+            selectinload(Client.referred_by),
+            selectinload(Client.external_referrer),
+            selectinload(Client.estate),
+        )
         .where(Client.id == client_id)
     )
     return _serialize_client(res.scalars().first())

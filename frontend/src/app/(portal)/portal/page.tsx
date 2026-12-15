@@ -13,6 +13,7 @@ import AgentPayLedger from "@/components/portal/AgentPayLedger";
 import CRMAndLetters from "@/components/portal/CRMAndLetters";
 import AuditLogView from "@/components/portal/AuditLogView";
 import CMSSetup from "@/components/portal/CMSSetup";
+import EventsManager from "@/components/portal/EventsManager";
 
 export default function PortalPage() {
   const { activeView, setActiveView } = usePortalContext();
@@ -43,6 +44,8 @@ export default function PortalPage() {
         return <AuditLogView />;
       case "cms":
         return <CMSSetup />;
+      case "events":
+        return <EventsManager />;
       default:
         return <DashboardHome onNavigate={setActiveView} />;
     }

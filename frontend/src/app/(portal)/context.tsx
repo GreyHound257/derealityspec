@@ -14,7 +14,8 @@ export type PortalView =
   | "crm"
   | "tasks"
   | "audit"
-  | "cms";
+  | "cms"
+  | "events";
 
 export interface PortalUser {
   id: string;

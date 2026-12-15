@@ -16,6 +16,9 @@ import {
   AlertCircle,
   Home,
   Loader2,
+  KeyRound,
+  X,
+  Check,
 } from "lucide-react";
 import { PortalView, usePortalContext } from "@/app/(portal)/context";
 import { apiFetch } from "@/lib/api";
@@ -35,6 +38,7 @@ const viewLabels: Record<PortalView, string> = {
   tasks: "Tasks & Attendance",
   audit: "Audit Log",
   cms: "Website Setup (CMS)",
+  events: "Events & Campaigns",
 };
 
 interface TopBarProps {
@@ -66,6 +70,15 @@ export default function TopBar({ activeView, onMenuToggle }: TopBarProps) {
   const [avatarOpen, setAvatarOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [pwModalOpen, setPwModalOpen] = useState(false);
+  const [pwForm, setPwForm] = useState({
+    current_password: "",
+    new_password: "",
+    confirm_password: "",
+  });
+  const [pwSaving, setPwSaving] = useState(false);
+  const [pwError, setPwError] = useState("");
+  const [pwSuccess, setPwSuccess] = useState("");
   const dropdownRef = useRef<HTMLDivElement>(null);
   const notifRef = useRef<HTMLDivElement>(null);
 
@@ -111,6 +124,40 @@ export default function TopBar({ activeView, onMenuToggle }: TopBarProps) {
       /* ignore */
     } finally {
       router.push("/portal/login");
+    }
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwError("");
+    setPwSuccess("");
+    if (pwForm.new_password.length < 6) {
+      setPwError("New password must be at least 6 characters long.");
+      return;
+    }
+    if (pwForm.new_password !== pwForm.confirm_password) {
+      setPwError("New password and confirmation do not match.");
+      return;
+    }
+    setPwSaving(true);
+    try {
+      await apiFetch("/auth/change-password", {
+        method: "POST",
+        body: JSON.stringify({
+          current_password: pwForm.current_password,
+          new_password: pwForm.new_password,
+        }),
+      });
+      setPwSuccess("Password updated successfully.");
+      setPwForm({ current_password: "", new_password: "", confirm_password: "" });
+      setTimeout(() => {
+        setPwModalOpen(false);
+        setPwSuccess("");
+      }, 1200);
+    } catch (err: unknown) {
+      setPwError(err instanceof Error ? err.message : "Failed to change password");
+    } finally {
+      setPwSaving(false);
     }
   };
 
@@ -291,6 +338,18 @@ export default function TopBar({ activeView, onMenuToggle }: TopBarProps) {
                 <button
                   onClick={() => {
                     setAvatarOpen(false);
+                    setPwError("");
+                    setPwSuccess("");
+                    setPwModalOpen(true);
+                  }}
+                  className="w-full flex items-center gap-2.5 px-4 py-2 text-sm text-charcoal-muted hover:text-charcoal hover:bg-canvas-subtle transition-colors text-left"
+                >
+                  <KeyRound size={14} />
+                  Change Password
+                </button>
+                <button
+                  onClick={() => {
+                    setAvatarOpen(false);
                     setActiveView("cms");
                   }}
                   className="w-full flex items-center gap-2.5 px-4 py-2 text-sm text-charcoal-muted hover:text-charcoal hover:bg-canvas-subtle transition-colors text-left"
@@ -312,6 +371,100 @@ export default function TopBar({ activeView, onMenuToggle }: TopBarProps) {
           </AnimatePresence>
         </div>
       </div>
+
+      {pwModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md bg-canvas rounded-2xl border border-border-light shadow-xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-border-faint flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <KeyRound size={16} className="text-purple-brand" />
+                <h3 className="text-sm font-semibold text-charcoal">
+                  Change Account Password
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPwModalOpen(false)}
+                className="text-charcoal-faint hover:text-charcoal"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <form onSubmit={handleChangePassword} className="p-6 space-y-4">
+              {pwError && (
+                <div className="p-3 rounded-lg bg-red-stat/10 border border-red-stat/20 text-xs text-red-stat">
+                  {pwError}
+                </div>
+              )}
+              {pwSuccess && (
+                <div className="p-3 rounded-lg bg-green-stat/10 border border-green-stat/20 text-xs text-green-stat flex items-center gap-2">
+                  <Check size={14} /> {pwSuccess}
+                </div>
+              )}
+              <div>
+                <label className="block text-xs font-medium text-charcoal mb-1">
+                  Current Password
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={pwForm.current_password}
+                  onChange={(e) =>
+                    setPwForm({ ...pwForm, current_password: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-charcoal mb-1">
+                  New Password (min. 6 characters)
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={pwForm.new_password}
+                  onChange={(e) =>
+                    setPwForm({ ...pwForm, new_password: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-charcoal mb-1">
+                  Confirm New Password
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={pwForm.confirm_password}
+                  onChange={(e) =>
+                    setPwForm({ ...pwForm, confirm_password: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setPwModalOpen(false)}
+                  className="px-4 py-2 text-xs font-medium border border-border-light rounded-lg text-charcoal-muted hover:text-charcoal"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={pwSaving}
+                  className="px-4 py-2 text-xs font-medium bg-purple-brand hover:bg-purple-deep text-white rounded-lg disabled:opacity-50"
+                >
+                  {pwSaving ? "Updating..." : "Update Password"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </header>
   );
 }

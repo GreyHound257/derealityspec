@@ -24,6 +24,8 @@ from routers import (
     crm,
     cms,
     storage,
+    referrals,
+    events,
 )
 
 
@@ -104,6 +106,8 @@ app.include_router(audit.router, prefix=API_V1_STR + "/audit", tags=["audit"])
 app.include_router(crm.router, prefix=API_V1_STR + "/crm", tags=["crm"])
 app.include_router(cms.router, prefix=API_V1_STR + "/cms", tags=["cms"])
 app.include_router(storage.router, prefix=API_V1_STR + "/storage", tags=["storage"])
+app.include_router(referrals.router, prefix=API_V1_STR + "/referrals", tags=["referrals"])
+app.include_router(events.router, prefix=API_V1_STR + "/events", tags=["events"])
 
 
 @app.get("/")

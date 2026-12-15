@@ -14,8 +14,10 @@ from core.security import (
     get_password_hash,
     create_access_token,
     decode_access_token,
+    get_current_user,
 )
 from core.audit import log_audit
+from core.referrals import resolve_referral_code
 from models.all import User, Client, ClientStatus, Estate, Plot, Payment, PaymentStatus, PlotStatus, EmailLog
 from schemas.auth import LoginRequest
 
@@ -31,6 +33,11 @@ class ResetPasswordRequest(BaseModel):
     new_password: str
 
 
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str
+
+
 class ProofReceiptItem(BaseModel):
     url: str
     amount: Optional[float] = None
@@ -43,6 +50,7 @@ class PublicClientRegisterRequest(BaseModel):
     phone: Optional[str] = None
     address: Optional[str] = None
     referral_code: Optional[str] = None
+    referred_by_text: Optional[str] = None
     estate_id: Optional[UUID] = None
     plot_id: Optional[UUID] = None
     purpose: str = "Land Purchase"
@@ -198,6 +206,24 @@ async def reset_password(payload: ResetPasswordRequest, db: AsyncSession = Depen
     return {"message": "Password has been reset successfully. You may now sign in."}
 
 
+@router.post("/change-password")
+async def change_password(
+    payload: ChangePasswordRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Allow an authenticated portal user to change their own password."""
+    if not verify_password(payload.current_password, current_user.hashed_password):
+        raise HTTPException(status_code=400, detail="Current password is incorrect.")
+    if len(payload.new_password) < 6:
+        raise HTTPException(status_code=400, detail="New password must be at least 6 characters long.")
+
+    current_user.hashed_password = get_password_hash(payload.new_password)
+    await log_audit(db, current_user, "PASSWORD_CHANGED", "user", current_user.id, {"email": current_user.email})
+    await db.commit()
+    return {"message": "Password changed successfully."}
+
+
 @router.post("/register-client", status_code=status.HTTP_201_CREATED)
 async def register_public_client(
     payload: PublicClientRegisterRequest,
@@ -218,12 +244,10 @@ async def register_public_client(
     existing = await db.execute(select(Client).where(Client.email == payload.email))
     client = existing.scalars().first()
 
-    referred_by_id = None
-    if payload.referral_code:
-        ref_res = await db.execute(select(User).where(User.referral_code == payload.referral_code.strip()))
-        ref_user = ref_res.scalars().first()
-        if ref_user:
-            referred_by_id = ref_user.id
+    staff_ref, ext_ref = await resolve_referral_code(db, payload.referral_code)
+    referred_by_id = staff_ref.id if staff_ref else None
+    external_referrer_id = ext_ref.id if ext_ref else None
+    typed_referrer = (payload.referred_by_text or "").strip() or None
 
     has_payment = not is_inquiry and len(receipts) > 0
     if not client:
@@ -233,6 +257,8 @@ async def register_public_client(
             phone=payload.phone,
             address=payload.address,
             referred_by_id=referred_by_id,
+            external_referrer_id=external_referrer_id,
+            referred_by_text=typed_referrer,
             estate_id=payload.estate_id,
             status=ClientStatus.PENDING_PAYMENT if has_payment else ClientStatus.REGISTERED,
         )
@@ -245,6 +271,12 @@ async def register_public_client(
             client.address = payload.address
         if payload.estate_id:
             client.estate_id = payload.estate_id
+        if referred_by_id and not client.referred_by_id:
+            client.referred_by_id = referred_by_id
+        if external_referrer_id and not client.external_referrer_id:
+            client.external_referrer_id = external_referrer_id
+        if typed_referrer and not client.referred_by_text:
+            client.referred_by_text = typed_referrer
         if has_payment:
             client.status = ClientStatus.PENDING_PAYMENT
 

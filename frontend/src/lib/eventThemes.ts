@@ -1,0 +1,121 @@
+export interface EventHighlight {
+  icon: string;
+  title: string;
+  description: string;
+}
+
+export interface EventCampaignItem {
+  id: string;
+  title: string;
+  slug: string;
+  entry_type: "event" | "campaign";
+  layout_preset: "webinar" | "campaign";
+  theme_preset: "drs_purple" | "navy_cyan" | "crimson_promo" | "custom";
+  accent_color: string;
+  surface_mode: "light" | "dark";
+  badge_text: string;
+  event_date_label?: string | null;
+  countdown_at?: string | null;
+  show_countdown: boolean;
+  headline: string;
+  subtitle: string;
+  cover_image_url?: string | null;
+  highlights_json: EventHighlight[];
+  is_paid: boolean;
+  ticket_price: number;
+  max_slots?: number | null;
+  remaining_slots?: number | null;
+  whatsapp_group_url?: string | null;
+  meeting_url?: string | null;
+  brochure_url?: string | null;
+  auto_email_enabled?: boolean;
+  email_subject?: string | null;
+  email_body_html?: string | null;
+  require_occupation: boolean;
+  require_heard_from: boolean;
+  enable_referral_step: boolean;
+  estate_id?: string | null;
+  show_on_website: boolean;
+  is_published: boolean;
+  created_at?: string | null;
+  total_registrations: number;
+  verified_count: number;
+  pending_count: number;
+  free_count: number;
+  total_collected: number;
+}
+
+export const EVENT_THEME_PRESETS: Record<
+  "drs_purple" | "navy_cyan" | "crimson_promo" | "custom",
+  {
+    label: string;
+    description: string;
+    defaultAccent: string;
+    defaultSurface: "light" | "dark";
+  }
+> = {
+  drs_purple: {
+    label: "DRS Signature Purple",
+    description: "Matches De Reality Spec corporate branding",
+    defaultAccent: "#6B21A8",
+    defaultSurface: "light",
+  },
+  navy_cyan: {
+    label: "Executive Navy & Cyan",
+    description: "Dark navy slate inspired by Wealth Builders",
+    defaultAccent: "#0EA5E9",
+    defaultSurface: "dark",
+  },
+  crimson_promo: {
+    label: "Bold Crimson Promo",
+    description: "High-contrast charcoal & red inspired by Reality Flex",
+    defaultAccent: "#DC2626",
+    defaultSurface: "dark",
+  },
+  custom: {
+    label: "Custom Color Theme",
+    description: "Pick your own accent color and surface mode",
+    defaultAccent: "#7C3AED",
+    defaultSurface: "dark",
+  },
+};
+
+export function getEventThemeStyles(
+  preset: string,
+  surfaceMode: string,
+  accentColor?: string | null
+) {
+  const accent =
+    accentColor && /^#[0-9A-Fa-f]{3,8}$/.test(accentColor)
+      ? accentColor
+      : EVENT_THEME_PRESETS[preset as keyof typeof EVENT_THEME_PRESETS]?.defaultAccent ||
+        "#6B21A8";
+  const isDark = surfaceMode !== "light";
+
+  let pageBg = isDark ? "#0B1120" : "#F8FAFC";
+  let storyBg = isDark
+    ? "linear-gradient(135deg, #0F172A 0%, #1E293B 100%)"
+    : "#FFFFFF";
+  if (preset === "crimson_promo") {
+    pageBg = isDark ? "#0D0D10" : "#F9FAFB";
+    storyBg = isDark
+      ? "linear-gradient(145deg, #111115 0%, #2B090E 100%)"
+      : "#18181B";
+  } else if (preset === "navy_cyan") {
+    pageBg = isDark ? "#071022" : "#F0F9FF";
+    storyBg = isDark
+      ? "linear-gradient(135deg, #0B1933 0%, #0F294A 100%)"
+      : "#FFFFFF";
+  } else if (preset === "drs_purple" && isDark) {
+    pageBg = "#140F24";
+    storyBg = "linear-gradient(135deg, #1F1238 0%, #2D1854 100%)";
+  }
+
+  return {
+    accent,
+    isDark,
+    pageBg,
+    storyBg,
+    storyIsDark: isDark || preset === "crimson_promo",
+  };
+}

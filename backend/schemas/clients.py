@@ -19,6 +19,8 @@ class ClientCreate(BaseModel):
     next_of_kin_address: Optional[str] = None
     dob: Optional[str] = None
     referred_by_id: Optional[UUID] = None
+    external_referrer_id: Optional[UUID] = None
+    referred_by_text: Optional[str] = None
     estate_id: Optional[UUID] = None
 
 
@@ -59,6 +61,8 @@ class ClientResponse(BaseModel):
     dob: Optional[str] = None
     referred_by_id: Optional[UUID] = None
     referred_by_name: Optional[str] = None
+    external_referrer_id: Optional[UUID] = None
+    referred_by_text: Optional[str] = None
     estate_id: Optional[UUID] = None
     estate_name: Optional[str] = None
     status: ClientStatus

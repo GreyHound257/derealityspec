@@ -21,6 +21,7 @@ import {
   X,
   Home,
   LogOut,
+  CalendarDays,
 } from "lucide-react";
 import { usePortalContext, type PortalView } from "@/app/(portal)/context";
 import { apiFetch } from "@/lib/api";
@@ -88,6 +89,18 @@ const navSections: NavSection[] = [
         requiredPermissions: [
           "can_manage_cms",
           "content_creator",
+          "admin_manager",
+          "director",
+        ],
+      },
+      {
+        id: "events",
+        label: "Events & Campaigns",
+        icon: CalendarDays,
+        requiredPermissions: [
+          "can_manage_cms",
+          "content_creator",
+          "business_strategist",
           "admin_manager",
           "director",
         ],
