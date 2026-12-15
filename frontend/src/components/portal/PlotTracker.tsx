@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { fmtNgn } from "@/lib/format";
+import { sanitizeSvgClient } from "@/lib/sanitize";
 import { usePortalContext } from "@/app/(portal)/context";
 
 type PlotStatus = "available" | "reserved" | "pending" | "sold" | "revoked";
@@ -200,7 +201,7 @@ export default function PlotTracker() {
       container.innerHTML = "";
       return;
     }
-    container.innerHTML = activeEstate.svg_master_plan;
+    container.innerHTML = sanitizeSvgClient(activeEstate.svg_master_plan);
   }, [activeEstate?.id, activeEstate?.svg_master_plan, hasPlotsLoaded, loadingPlots]);
 
   // Bind dynamic colors, labels, and click/hover handlers when estate has a custom SVG master plan

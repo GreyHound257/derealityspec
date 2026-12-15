@@ -1,35 +1,35 @@
-from pydantic import BaseModel, ConfigDict
-from typing import Optional, List
+from pydantic import BaseModel, ConfigDict, Field
+from typing import Optional, List, Literal
 from uuid import UUID
 from datetime import datetime
 
 
 class PrototypeCreate(BaseModel):
-    name: str
-    nickname: Optional[str] = None
-    bedspace: Optional[int] = None
-    bathroom: Optional[int] = None
-    parking_space: Optional[int] = None
-    kitchen: Optional[int] = None
-    plot_size_sqm: float = 500.0
-    rate_per_sqm: float = 0.0
-    base_price: float = 0.0
-    development_levy: float = 0.0
-    infrastructure_levy: float = 0.0
+    name: str = Field(min_length=1, max_length=150)
+    nickname: Optional[str] = Field(default=None, max_length=150)
+    bedspace: Optional[int] = Field(default=None, ge=0, le=100)
+    bathroom: Optional[int] = Field(default=None, ge=0, le=100)
+    parking_space: Optional[int] = Field(default=None, ge=0, le=100)
+    kitchen: Optional[int] = Field(default=None, ge=0, le=100)
+    plot_size_sqm: float = Field(default=500.0, gt=0, le=10_000_000)
+    rate_per_sqm: float = Field(default=0.0, ge=0, le=100_000_000_000)
+    base_price: float = Field(default=0.0, ge=0, le=100_000_000_000)
+    development_levy: float = Field(default=0.0, ge=0, le=100_000_000_000)
+    infrastructure_levy: float = Field(default=0.0, ge=0, le=100_000_000_000)
 
 
 class PrototypeUpdate(BaseModel):
-    name: Optional[str] = None
-    nickname: Optional[str] = None
-    bedspace: Optional[int] = None
-    bathroom: Optional[int] = None
-    parking_space: Optional[int] = None
-    kitchen: Optional[int] = None
-    plot_size_sqm: Optional[float] = None
-    rate_per_sqm: Optional[float] = None
-    base_price: Optional[float] = None
-    development_levy: Optional[float] = None
-    infrastructure_levy: Optional[float] = None
+    name: Optional[str] = Field(default=None, min_length=1, max_length=150)
+    nickname: Optional[str] = Field(default=None, max_length=150)
+    bedspace: Optional[int] = Field(default=None, ge=0, le=100)
+    bathroom: Optional[int] = Field(default=None, ge=0, le=100)
+    parking_space: Optional[int] = Field(default=None, ge=0, le=100)
+    kitchen: Optional[int] = Field(default=None, ge=0, le=100)
+    plot_size_sqm: Optional[float] = Field(default=None, gt=0, le=10_000_000)
+    rate_per_sqm: Optional[float] = Field(default=None, ge=0, le=100_000_000_000)
+    base_price: Optional[float] = Field(default=None, ge=0, le=100_000_000_000)
+    development_levy: Optional[float] = Field(default=None, ge=0, le=100_000_000_000)
+    infrastructure_levy: Optional[float] = Field(default=None, ge=0, le=100_000_000_000)
 
 
 class PrototypeResponse(PrototypeCreate):
@@ -40,22 +40,22 @@ class PrototypeResponse(PrototypeCreate):
 
 
 class EstateCreate(BaseModel):
-    name: str
-    total_land_size_sqm: float = 0.0
-    size_unit: str = "SQM"
-    title_document: Optional[str] = None
-    location: Optional[str] = None
-    description: Optional[str] = None
-    detailed_address: Optional[str] = None
+    name: str = Field(min_length=1, max_length=200)
+    total_land_size_sqm: float = Field(default=0.0, ge=0, le=100_000_000_000)
+    size_unit: str = Field(default="SQM", max_length=32)
+    title_document: Optional[str] = Field(default=None, max_length=200)
+    location: Optional[str] = Field(default=None, max_length=300)
+    description: Optional[str] = Field(default=None, max_length=5000)
+    detailed_address: Optional[str] = Field(default=None, max_length=500)
     made_for: Optional[List[str]] = None
     features: Optional[List[str]] = None
-    image_url: Optional[str] = None
+    image_url: Optional[str] = Field(default=None, max_length=1000)
     is_public: bool = True
 
 
 class EstateUpdate(BaseModel):
-    name: Optional[str] = None
-    total_land_size_sqm: Optional[float] = None
+    name: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    total_land_size_sqm: Optional[float] = Field(default=None, ge=0, le=100_000_000_000)
     size_unit: Optional[str] = None
     title_document: Optional[str] = None
     location: Optional[str] = None
@@ -92,43 +92,43 @@ class EstateResponse(BaseModel):
 
 
 class PlotCreate(BaseModel):
-    plot_number: str
+    plot_number: str = Field(min_length=1, max_length=100)
     prototype_id: Optional[UUID] = None
-    street_name: Optional[str] = None
-    svg_id: Optional[str] = None
-    size_sqm: float = 500.0
-    rate_per_sqm: float
-    total_price: float
+    street_name: Optional[str] = Field(default=None, max_length=200)
+    svg_id: Optional[str] = Field(default=None, max_length=150)
+    size_sqm: float = Field(default=500.0, gt=0, le=10_000_000)
+    rate_per_sqm: float = Field(ge=0, le=100_000_000_000)
+    total_price: float = Field(ge=0, le=100_000_000_000)
 
 
 class BulkPlotsCreate(BaseModel):
-    prefix: str = "PLT"
-    start_number: int = 1
-    count: int = 10
-    street_name: Optional[str] = None
+    prefix: str = Field(default="PLT", min_length=1, max_length=20)
+    start_number: int = Field(default=1, ge=1, le=100_000)
+    count: int = Field(default=10, ge=1, le=500)
+    street_name: Optional[str] = Field(default=None, max_length=200)
     prototype_id: Optional[UUID] = None
-    size_sqm: float = 500.0
-    rate_per_sqm: float
-    total_price: float
+    size_sqm: float = Field(default=500.0, gt=0, le=10_000_000)
+    rate_per_sqm: float = Field(ge=0, le=100_000_000_000)
+    total_price: float = Field(ge=0, le=100_000_000_000)
 
 
 class PlotUpdate(BaseModel):
-    plot_number: Optional[str] = None
+    plot_number: Optional[str] = Field(default=None, min_length=1, max_length=100)
     prototype_id: Optional[UUID] = None
-    street_name: Optional[str] = None
-    svg_id: Optional[str] = None
-    size_sqm: Optional[float] = None
-    rate_per_sqm: Optional[float] = None
-    total_price: Optional[float] = None
-    discount: Optional[float] = None
-    interest: Optional[float] = None
-    markup: Optional[float] = None
-    status: Optional[str] = None
+    street_name: Optional[str] = Field(default=None, max_length=200)
+    svg_id: Optional[str] = Field(default=None, max_length=150)
+    size_sqm: Optional[float] = Field(default=None, gt=0, le=10_000_000)
+    rate_per_sqm: Optional[float] = Field(default=None, ge=0, le=100_000_000_000)
+    total_price: Optional[float] = Field(default=None, ge=0, le=100_000_000_000)
+    discount: Optional[float] = Field(default=None, ge=0, le=100_000_000_000)
+    interest: Optional[float] = Field(default=None, ge=0, le=100_000_000_000)
+    markup: Optional[float] = Field(default=None, ge=0, le=100_000_000_000)
+    status: Optional[Literal["available", "reserved", "pending", "sold", "revoked"]] = None
     client_id: Optional[UUID] = None
 
 
 class PlotStatusUpdate(BaseModel):
-    status: str  # available | reserved | pending | sold | revoked
+    status: Literal["available", "reserved", "pending", "sold", "revoked"]
     client_id: Optional[UUID] = None
 
 

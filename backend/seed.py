@@ -5,13 +5,12 @@ from sqlalchemy.orm import sessionmaker
 from models import Base, Estate, Plot
 from models.all import PlotStatus
 
-# Ensure we use the local DB for seeding
-DATABASE_URL = os.getenv(
-    "DATABASE_URL",
-    "postgresql+asyncpg://jules:password@localhost/derealityspec"
-)
+# Legacy manual dev seed script — requires explicit DATABASE_URL environment variable
+DATABASE_URL = os.getenv("DATABASE_URL", "")
+if not DATABASE_URL:
+    raise RuntimeError("Set DATABASE_URL before running manual seed script.")
 
-engine = create_async_engine(DATABASE_URL, echo=True)
+engine = create_async_engine(DATABASE_URL, echo=False)
 AsyncSessionLocal = sessionmaker(
     bind=engine, class_=AsyncSession, expire_on_commit=False
 )

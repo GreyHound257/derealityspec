@@ -1,12 +1,17 @@
 import asyncio
 import os
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from pathlib import Path
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
-from core.config import PROJECT_NAME, API_V1_STR, UPLOAD_DIR
+from core.config import API_V1_STR, PROJECT_NAME, UPLOAD_DIR
 from core.database import AsyncSessionLocal
+from core.security import require_permission
 from core.seed import run_seed
+from core.uploads import safe_resolve_under
+from models.all import User
 from routers import (
     auth,
     users,
@@ -80,14 +85,74 @@ _extra_origins = [
     if o.strip()
 ]
 
+class SecurityHeadersMiddleware:
+    """Attach standard security headers and strict cache controls on sensitive API endpoints."""
+
+    def __init__(self, asgi_app):
+        self.asgi_app = asgi_app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.asgi_app(scope, receive, send)
+            return
+
+        path = scope.get("path", "")
+        is_sensitive = any(
+            path.startswith(f"{API_V1_STR}{prefix}")
+            for prefix in ("/auth", "/payments", "/clients", "/staff", "/audit", "/users", "/agents")
+        ) or path.startswith("/uploads/receipts")
+
+        async def _send_with_headers(message):
+            if message["type"] == "http.response.start":
+                raw_headers = list(message.get("headers") or [])
+                existing = {k.lower() for k, _ in raw_headers}
+                defaults = [
+                    (b"x-content-type-options", b"nosniff"),
+                    (b"x-frame-options", b"DENY"),
+                    (b"referrer-policy", b"strict-origin-when-cross-origin"),
+                    (b"permissions-policy", b"camera=(), microphone=(), geolocation=()"),
+                ]
+                if is_sensitive and b"cache-control" not in existing:
+                    defaults.append((b"cache-control", b"no-store"))
+                for k, v in defaults:
+                    if k not in existing:
+                        raw_headers.append((k, v))
+                message = {**message, "headers": raw_headers}
+            await send(message)
+
+        await self.asgi_app(scope, receive, _send_with_headers)
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=list(dict.fromkeys([*_default_origins, *_extra_origins])),
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization", "X-CSRF-Token", "X-Passive-Poll"],
 )
+app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(NormalizeTrailingSlashMiddleware, fastapi_app=app)
+
+
+@app.get("/uploads/receipts/{filename:path}")
+async def serve_legacy_receipt_authenticated(
+    filename: str,
+    current_user: User = Depends(
+        require_permission("approve_payments", "payment_authorization", "can_manage_payments", "can_manage_events", "accountant", "admin_manager", "director")
+    ),
+):
+    """Block public StaticFiles access to legacy receipts; require finance/events RBAC."""
+    target: Path = safe_resolve_under(UPLOAD_DIR / "receipts", filename)
+    if not target.exists() or not target.is_file():
+        raise HTTPException(status_code=404, detail="Receipt not found")
+    ext = target.suffix.lower()
+    mime_map = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".pdf": "application/pdf"}
+    return Response(
+        content=target.read_bytes(),
+        media_type=mime_map.get(ext, "application/octet-stream"),
+        headers={"Content-Disposition": f'inline; filename="{target.name}"', "Cache-Control": "no-store"},
+    )
+
 
 app.mount("/uploads", StaticFiles(directory=str(UPLOAD_DIR)), name="uploads")
 

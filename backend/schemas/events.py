@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict, EmailStr
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from typing import List, Literal, Optional
 from uuid import UUID
 from datetime import datetime
@@ -27,8 +27,8 @@ class EventCampaignCreate(BaseModel):
     cover_image_url: Optional[str] = None
     highlights_json: List[HighlightItem] = []
     is_paid: bool = False
-    ticket_price: float = 0.0
-    max_slots: Optional[int] = None
+    ticket_price: float = Field(default=0.0, ge=0.0, le=100_000_000)
+    max_slots: Optional[int] = Field(default=None, ge=1, le=1_000_000)
     whatsapp_group_url: Optional[str] = None
     meeting_url: Optional[str] = None
     brochure_url: Optional[str] = None

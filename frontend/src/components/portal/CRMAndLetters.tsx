@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { fmtDateTime } from "@/lib/format";
+import { sanitizeHtmlClient } from "@/lib/sanitize";
 
 interface Client {
   id: string;
@@ -1087,7 +1088,7 @@ export default function CRMAndLetters() {
             {renderedHtml && (
               <div
                 className="bg-canvas rounded-xl border border-border-light p-8 shadow-sm"
-                dangerouslySetInnerHTML={{ __html: renderedHtml }}
+                dangerouslySetInnerHTML={{ __html: sanitizeHtmlClient(renderedHtml) }}
               />
             )}
           </div>

@@ -3,7 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy import func
 from core.database import get_db
-from core.security import get_current_user
+from core.security import get_current_user, has_permission
 from models.all import (
     Estate,
     Plot,
@@ -90,6 +90,16 @@ async def get_dashboard_stats(
         )
     ).scalar() or 0.0
 
+    can_view_finance = has_permission(
+        current_user,
+        "approve_payments",
+        "payment_authorization",
+        "can_manage_payments",
+        "can_manage_expenses",
+        "accountant",
+        "admin_manager",
+        "director",
+    )
     return {
         "estate_count": int(agg_row.estate_count or 0),
         "total_plots": total_plots,
@@ -98,11 +108,11 @@ async def get_dashboard_stats(
         "plots_pending": plot_counts.get("pending", 0),
         "plots_sold": plot_counts.get("sold", 0),
         "plots_revoked": plot_counts.get("revoked", 0),
-        "total_revenue_ngn": float(agg_row.total_revenue or 0.0),
-        "recoverables_ngn": float(recoverables),
-        "total_expenses_ngn": float(agg_row.total_expenses or 0.0),
-        "pending_payments": int(agg_row.pending_payments or 0),
-        "unpaid_commissions_ngn": float(agg_row.unpaid_commissions or 0.0),
+        "total_revenue_ngn": float(agg_row.total_revenue or 0.0) if can_view_finance else 0.0,
+        "recoverables_ngn": float(recoverables) if can_view_finance else 0.0,
+        "total_expenses_ngn": float(agg_row.total_expenses or 0.0) if can_view_finance else 0.0,
+        "pending_payments": int(agg_row.pending_payments or 0) if can_view_finance else 0,
+        "unpaid_commissions_ngn": float(agg_row.unpaid_commissions or 0.0) if can_view_finance else 0.0,
         "client_count": int(agg_row.client_count or 0),
         "staff_count": int(agg_row.staff_count or 0),
     }

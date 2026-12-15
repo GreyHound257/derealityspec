@@ -7,13 +7,18 @@ from pydantic import BaseModel
 from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
+from core.audit import log_audit
 from core.database import get_db
-from core.security import get_current_user
+from core.sanitize import sanitize_safe_url
+from core.security import get_current_user, require_permission
 from models.all import ShortLink, User
 
 router = APIRouter()
 
 SHORT_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
+SHORT_LINK_PERM = require_permission(
+    "can_manage_events", "can_manage_cms", "can_manage_crm", "marketer", "admin_manager", "director"
+)
 
 
 class ShortLinkCreate(BaseModel):
@@ -38,9 +43,14 @@ def _normalize_target(raw: str) -> str:
     t = (raw or "").strip()
     if not t:
         raise HTTPException(status_code=400, detail="Target path or URL is required.")
-    if t.startswith(("http://", "https://", "/")):
-        return t
-    return "/" + t
+    # Reject explicit non-HTTP URL schemes (e.g. javascript:, data:, vbscript:) before path normalization
+    if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", t) and not t.lower().startswith(("http://", "https://")):
+        raise HTTPException(status_code=400, detail="Unsafe or invalid short link target URL scheme.")
+    candidate = t if t.startswith(("http://", "https://", "/")) else ("/" + t.lstrip("/"))
+    safe = sanitize_safe_url(candidate, allow_relative=True)
+    if not safe:
+        raise HTTPException(status_code=400, detail="Unsafe or invalid short link target URL.")
+    return safe
 
 
 async def _generate_short_code(db: AsyncSession) -> str:
@@ -106,7 +116,7 @@ async def list_short_links(
 async def create_short_link(
     payload: ShortLinkCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(SHORT_LINK_PERM),
 ):
     target = _normalize_target(payload.target_path)
     custom = _clean_code(payload.code or "")
@@ -152,7 +162,7 @@ async def update_short_link(
     link_id: UUID,
     payload: ShortLinkUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(SHORT_LINK_PERM),
 ):
     link = (await db.execute(select(ShortLink).where(ShortLink.id == link_id))).scalars().first()
     if not link:
@@ -162,6 +172,7 @@ async def update_short_link(
         data["target_path"] = _normalize_target(data["target_path"])
     for k, v in data.items():
         setattr(link, k, v)
+    await log_audit(db, current_user, "SHORT_LINK_UPDATED", "short_link", link.id, {"code": link.code})
     await db.commit()
     await db.refresh(link)
     return _serialize_short_link(link)
@@ -171,10 +182,11 @@ async def update_short_link(
 async def delete_short_link(
     link_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(SHORT_LINK_PERM),
 ):
     link = (await db.execute(select(ShortLink).where(ShortLink.id == link_id))).scalars().first()
     if not link:
         raise HTTPException(status_code=404, detail="Short link not found")
+    await log_audit(db, current_user, "SHORT_LINK_DELETED", "short_link", link.id, {"code": link.code})
     await db.delete(link)
     await db.commit()

@@ -1,13 +1,14 @@
-from pydantic import BaseModel, ConfigDict, EmailStr
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from typing import Optional, List
 from uuid import UUID
 from datetime import datetime
+from schemas.users import validate_password_strength
 
 
 class StaffCreate(BaseModel):
     full_name: str
     email: EmailStr
-    password: str
+    password: str = Field(min_length=8, max_length=128)
     phone: Optional[str] = None
     address: Optional[str] = None
     department: Optional[str] = None
@@ -16,8 +17,13 @@ class StaffCreate(BaseModel):
     referred_by_id: Optional[UUID] = None
     identities: Optional[List[str]] = None
     dob: Optional[str] = None
-    salary_monthly: Optional[float] = None
+    salary_monthly: Optional[float] = Field(default=None, ge=0.0, le=100_000_000_000)
     employment_type: Optional[str] = "Full-Time"
+
+    @field_validator("password")
+    @classmethod
+    def check_password_strength(cls, v: str) -> str:
+        return validate_password_strength(v)
 
 
 class StaffUpdate(BaseModel):

@@ -1,7 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
+from core.audit import log_audit
 from core.database import get_db
 from core.security import get_password_hash, get_current_user, assert_can_manage_account
 from models.all import User, Role
@@ -38,6 +39,15 @@ async def create_user(
         department=user.department,
     )
     db.add(new_user)
+    await db.flush()
+    await log_audit(
+        db,
+        current_user,
+        "USER_CREATED",
+        "user",
+        new_user.id,
+        {"email": new_user.email, "role_id": str(new_user.role_id) if new_user.role_id else None},
+    )
     await db.commit()
     await db.refresh(new_user)
     return UserResponse(
@@ -52,13 +62,14 @@ async def create_user(
         identities=new_user.identities,
         is_active=new_user.is_active,
         created_at=new_user.created_at,
-        role_name=None,
-        permissions={},
+        role_name=target_role.name if target_role else None,
+        permissions=target_role.permissions if target_role else {},
     )
 
 
 @router.get("/me", response_model=UserResponse)
 async def read_users_me(
+    request: Request,
     current_user: User = Depends(get_current_user),
 ):
     user = current_user
@@ -76,4 +87,6 @@ async def read_users_me(
         identities=user.identities,
         is_active=user.is_active,
         created_at=user.created_at,
+        session_idle_minutes=getattr(request.state, "session_idle_minutes", None),
+        session_expires_at=getattr(request.state, "session_expires_at", None),
     )

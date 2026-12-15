@@ -8,7 +8,7 @@ import { PortalProvider, usePortalContext, PortalUser } from "./context";
 import { apiFetch } from "@/lib/api";
 
 function PortalLayoutContent({ children }: { children: React.ReactNode }) {
-  const { activeView, setActiveView, setCurrentUser } = usePortalContext();
+  const { activeView, setActiveView, currentUser, setCurrentUser } = usePortalContext();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [authorized, setAuthorized] = useState(false);
@@ -29,10 +29,59 @@ function PortalLayoutContent({ children }: { children: React.ReactNode }) {
       .finally(() => {
         if (active) setCheckingAuth(false);
       });
+
+    const handleSessionExpired = () => {
+      setCurrentUser(null);
+      setAuthorized(false);
+      router.replace("/portal/login?reason=expired");
+    };
+    window.addEventListener("drs:session-expired", handleSessionExpired);
+
     return () => {
       active = false;
+      window.removeEventListener("drs:session-expired", handleSessionExpired);
     };
   }, [router, setCurrentUser]);
+
+  // Client-side inactivity guard synchronized with server-side idle timeout (15m privileged / 30m standard)
+  useEffect(() => {
+    if (!authorized) return;
+    const idleMinutes = Math.max(1, currentUser?.session_idle_minutes || 15);
+    const idleMs = idleMinutes * 60 * 1000;
+    let lastActivityAt = Date.now();
+
+    const bumpActivity = () => {
+      lastActivityAt = Date.now();
+    };
+    const triggerIdleLogout = () => {
+      apiFetch("/auth/logout", { method: "POST" }).catch(() => {});
+      setCurrentUser(null);
+      setAuthorized(false);
+      router.replace("/portal/login?reason=idle");
+    };
+
+    const events = ["mousedown", "keydown", "touchstart", "scroll", "click"];
+    events.forEach((ev) => window.addEventListener(ev, bumpActivity, { passive: true }));
+
+    const interval = setInterval(() => {
+      if (Date.now() - lastActivityAt >= idleMs) {
+        triggerIdleLogout();
+      }
+    }, 15000);
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible" && Date.now() - lastActivityAt >= idleMs) {
+        triggerIdleLogout();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    return () => {
+      clearInterval(interval);
+      events.forEach((ev) => window.removeEventListener(ev, bumpActivity));
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [authorized, currentUser?.session_idle_minutes, router, setCurrentUser]);
 
   if (checkingAuth || !authorized) {
     return (

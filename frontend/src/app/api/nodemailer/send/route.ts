@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import nodemailer from "nodemailer";
 
@@ -23,6 +24,14 @@ function buildTransporter() {
   });
 }
 
+function timingSafeBearerMatch(authHeader: string, expectedKey: string): boolean {
+  const expected = `Bearer ${expectedKey}`;
+  const a = Buffer.from(authHeader);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
 export async function GET() {
   const configured = Boolean(
     process.env.SMTP_USER?.trim() && process.env.SMTP_PASS?.trim()
@@ -30,30 +39,34 @@ export async function GET() {
   return NextResponse.json({
     service: "nodemailer",
     configured,
-    smtp_host: process.env.SMTP_HOST || "smtp.gmail.com",
-    smtp_port: Number(process.env.SMTP_PORT || "587"),
-    from: process.env.SMTP_FROM || process.env.SMTP_USER || null,
   });
 }
 
 export async function POST(req: NextRequest) {
   try {
     const apiKey = (process.env.NODEMAILER_API_KEY || "").trim();
+    const isProd = process.env.NODE_ENV === "production";
+    if (!apiKey && isProd) {
+      return NextResponse.json(
+        { detail: "Mail relay key is not configured on the server." },
+        { status: 503 }
+      );
+    }
     if (apiKey) {
       const auth = req.headers.get("authorization") || "";
-      if (auth !== `Bearer ${apiKey}`) {
+      if (!timingSafeBearerMatch(auth, apiKey)) {
         return NextResponse.json({ detail: "Unauthorized Nodemailer key" }, { status: 401 });
       }
     }
 
     const body = await req.json();
-    const to = body?.to;
-    const subject = body?.subject;
-    const html = body?.html || body?.text || "";
+    const rawTo = body?.to;
+    const subject = typeof body?.subject === "string" ? body.subject.replace(/[\r\n]+/g, " ").trim() : "";
+    const html = typeof (body?.html || body?.text) === "string" ? (body?.html || body?.text) : "";
 
-    if (!to || !subject) {
+    if (!rawTo || !subject || typeof rawTo !== "string" || /[\r\n]/.test(rawTo)) {
       return NextResponse.json(
-        { detail: "Missing required fields: to, subject" },
+        { detail: "Missing or invalid required fields: to, subject" },
         { status: 400 }
       );
     }
@@ -63,7 +76,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           detail:
-            "SMTP credentials missing. Set SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS (and optional SMTP_FROM) in frontend/.env.local or Vercel Environment Variables.",
+            "SMTP credentials missing. Configure SMTP_HOST, SMTP_PORT, SMTP_USER, and SMTP_PASS on the server.",
         },
         { status: 400 }
       );
@@ -75,7 +88,7 @@ export async function POST(req: NextRequest) {
 
     const info = await transporter.sendMail({
       from: fromAddress,
-      to,
+      to: rawTo.trim(),
       subject,
       html,
     });

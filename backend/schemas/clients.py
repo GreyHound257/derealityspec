@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict, EmailStr
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from typing import Optional, List
 from uuid import UUID
 from datetime import datetime
@@ -70,30 +70,30 @@ class ClientResponse(BaseModel):
 
 
 class InstallmentInput(BaseModel):
-    due_date: str
-    percentage: float
-    amount_due: float
+    due_date: str = Field(min_length=1, max_length=32)
+    percentage: float = Field(gt=0, le=100)
+    amount_due: float = Field(gt=0, le=100_000_000_000)
 
 
 class ClientPurchaseCreate(BaseModel):
     plot_id: UUID
-    discount: float = 0.0
-    interest: float = 0.0
-    markup: float = 0.0
-    initial_payment: float = 0.0
-    payment_method: str = "Bank Transfer"
-    bank_description: Optional[str] = None
-    payment_date: Optional[str] = None
+    discount: float = Field(default=0.0, ge=0.0, le=100_000_000_000)
+    interest: float = Field(default=0.0, ge=0.0, le=100_000_000_000)
+    markup: float = Field(default=0.0, ge=0.0, le=100_000_000_000)
+    initial_payment: float = Field(default=0.0, ge=0.0, le=100_000_000_000)
+    payment_method: str = Field(default="Bank Transfer", max_length=64)
+    bank_description: Optional[str] = Field(default=None, max_length=500)
+    payment_date: Optional[str] = Field(default=None, max_length=32)
     installments: List[InstallmentInput] = []
 
 
 class ServicePaymentCreate(BaseModel):
     estate_id: Optional[UUID] = None
     plot_id: Optional[UUID] = None
-    service_type: str
-    amount: float
-    payment_method: str = "Bank Transfer"
-    notes: Optional[str] = None
+    service_type: str = Field(min_length=1, max_length=100)
+    amount: float = Field(gt=0, le=100_000_000_000)
+    payment_method: str = Field(default="Bank Transfer", max_length=64)
+    notes: Optional[str] = Field(default=None, max_length=1000)
 
 
 class ServicePaymentResponse(BaseModel):

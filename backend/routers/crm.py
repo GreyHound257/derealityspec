@@ -1,42 +1,49 @@
+import html
+import secrets
+from datetime import date, datetime, timedelta, timezone
+from typing import List, Optional
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
-import httpx
-from core.database import get_db
-from core.security import get_current_user
-from core.config import NODEMAILER_API_URL, NODEMAILER_API_KEY
 from core.audit import log_audit
-from models.all import EmailLog, CrmSetting, CmsSetting, Client, Plot, PlotStatus, Payment, PaymentStatus, User
-from schemas.crm_cms import EmailSendRequest, EmailLogResponse, CrmSettingUpdate
-from typing import List, Optional
-from datetime import date, datetime, timedelta, timezone
+from core.config import NODEMAILER_API_KEY, NODEMAILER_API_URL
+from core.database import get_db
+from core.sanitize import sanitize_html
+from core.security import get_current_user, has_permission, require_permission
+from models.all import Client, CmsSetting, CrmSetting, EmailLog, Payment, PaymentStatus, Plot, PlotStatus, User
+from schemas.crm_cms import CrmSettingUpdate, EmailLogResponse, EmailSendRequest
 
 router = APIRouter()
 
+CRM_READ_PERMS = ("can_manage_crm", "can_manage_communications", "messengers", "approve_payments", "admin_manager", "director")
+CRM_WRITE_PERMS = ("can_manage_crm", "can_manage_communications", "messengers", "admin_manager", "director")
+
 
 @router.get("/email/status")
-async def get_email_status(current_user: User = Depends(get_current_user)):
-    """Check whether the Nodemailer API endpoint is reachable and has SMTP credentials configured."""
+async def get_email_status(
+    current_user: User = Depends(require_permission(*CRM_READ_PERMS)),
+):
+    """Check whether the server-configured Nodemailer API endpoint is reachable and has SMTP credentials configured."""
     target_url = (NODEMAILER_API_URL or "").strip()
     if not target_url:
         return {"url": None, "reachable": False, "smtp_configured": False}
     is_local = "127.0.0.1" in target_url or "localhost" in target_url
     try:
+        headers = {"Authorization": f"Bearer {NODEMAILER_API_KEY}"} if NODEMAILER_API_KEY else {}
         async with httpx.AsyncClient(timeout=5.0, trust_env=not is_local) as client:
-            resp = await client.get(target_url)
+            resp = await client.get(target_url, headers=headers)
             if resp.status_code < 300:
                 data = resp.json()
                 return {
-                    "url": target_url,
+                    "configured": bool(data.get("configured")),
                     "reachable": True,
                     "smtp_configured": bool(data.get("configured")),
-                    "smtp_host": data.get("smtp_host"),
-                    "from": data.get("from"),
                 }
-            return {"url": target_url, "reachable": False, "smtp_configured": False}
+            return {"reachable": False, "smtp_configured": False}
     except Exception:
-        return {"url": target_url, "reachable": False, "smtp_configured": False}
+        return {"reachable": False, "smtp_configured": False}
 
 
 async def _dispatch_nodemailer(target_url: str, recipient: str, subject: str, html: str) -> tuple[str, str]:
@@ -65,31 +72,36 @@ async def _dispatch_nodemailer(target_url: str, recipient: str, subject: str, ht
 async def send_email_via_nodemailer(
     payload: EmailSendRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(*CRM_WRITE_PERMS)),
 ):
-    """Send emails via external Nodemailer API endpoint (and log every dispatch)."""
+    """Send sanitized emails strictly via server-configured Nodemailer API endpoint (no caller SSRF override)."""
     if not payload.recipients:
         raise HTTPException(status_code=400, detail="At least one recipient email is required")
+    if len(payload.recipients) > 200:
+        raise HTTPException(status_code=400, detail="Maximum 200 recipients per batch.")
+    if payload.nodemailer_url:
+        raise HTTPException(status_code=400, detail="Custom nodemailer_url overrides are not permitted.")
 
-    target_url = (payload.nodemailer_url or NODEMAILER_API_URL or "").strip()
+    target_url = (NODEMAILER_API_URL or "").strip()
+    safe_body = sanitize_html(payload.body_html)
     logs_created = []
 
     for recipient in payload.recipients:
         dispatch_status, provider_resp = await _dispatch_nodemailer(
-            target_url, recipient, payload.subject, payload.body_html
+            target_url, recipient.strip(), payload.subject, safe_body
         )
 
         log_entry = EmailLog(
-            recipient_email=recipient,
+            recipient_email=recipient.strip(),
             subject=payload.subject,
-            body_html=payload.body_html,
+            body_html=safe_body,
             category=payload.category,
             status=dispatch_status,
             provider_response=provider_resp,
             sent_by_id=current_user.id,
         )
         db.add(log_entry)
-        logs_created.append({"email": recipient, "status": dispatch_status, "detail": provider_resp})
+        logs_created.append({"email": recipient.strip(), "status": dispatch_status, "detail": provider_resp})
 
     await log_audit(
         db,
@@ -110,7 +122,7 @@ async def send_email_via_nodemailer(
 @router.get("/email/logs", response_model=List[EmailLogResponse])
 async def list_email_logs(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(*CRM_READ_PERMS)),
 ):
     res = await db.execute(select(EmailLog).order_by(EmailLog.created_at.desc()).limit(100))
     return res.scalars().all()
@@ -119,7 +131,7 @@ async def list_email_logs(
 @router.get("/settings")
 async def get_crm_settings(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(*CRM_READ_PERMS, "can_manage_settings")),
 ):
     res = await db.execute(select(CrmSetting))
     return {s.key: s.value for s in res.scalars().all()}
@@ -130,7 +142,7 @@ async def update_crm_setting(
     key: str,
     payload: CrmSettingUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission("can_manage_crm", "can_manage_settings", "admin_manager", "director")),
 ):
     res = await db.execute(select(CrmSetting).where(CrmSetting.key == key))
     setting = res.scalars().first()
@@ -148,7 +160,7 @@ async def update_crm_setting(
 @router.get("/birthdays")
 async def list_birthday_clients(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(*CRM_READ_PERMS)),
 ):
     """Clients with DOB matching the current month (like the Birthday CRM view)."""
     current_month = f"-{date.today().month:02d}-"
@@ -173,11 +185,14 @@ async def run_debtor_warnings(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ):
-    """Send email warnings for overdue and soon-due accounts (deduplicated once per day per account/plot)."""
+    """Send email warnings for overdue and soon-due accounts (cron-secret OR authorized CRM/finance user)."""
     cron_header = (request.headers.get("x-cron-secret") or "").strip()
     actor: Optional[User] = None
-    if not (NODEMAILER_API_KEY and cron_header == NODEMAILER_API_KEY):
+    is_cron_auth = bool(NODEMAILER_API_KEY and cron_header and secrets.compare_digest(cron_header, NODEMAILER_API_KEY))
+    if not is_cron_auth:
         actor = await get_current_user(request, db)
+        if not has_permission(actor, "can_manage_crm", "approve_payments", "admin_manager", "director"):
+            raise HTTPException(status_code=403, detail="Insufficient permissions to trigger debtor warnings.")
 
     cfg_res = await db.execute(select(CrmSetting).where(CrmSetting.key == "debtors_automation"))
     cfg_row = cfg_res.scalars().first()
@@ -257,7 +272,7 @@ async def run_debtor_warnings(
             skipped += 1
             continue
 
-        body_text = (
+        body_text = html.escape(
             tpl.replace("{{client_name}}", p.client.full_name)
             .replace("{{balance}}", f"₦{balance:,.2f}")
             .replace("{{monthly_due}}", f"₦{next_inst.amount_due:,.2f}")

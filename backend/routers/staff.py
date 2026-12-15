@@ -3,7 +3,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
 from core.database import get_db
-from core.security import get_current_user, get_password_hash, assert_can_manage_account, require_permission
+from core.security import (
+    assert_can_manage_account,
+    get_current_user,
+    get_password_hash,
+    has_permission,
+    require_permission,
+    revoke_all_user_sessions,
+)
 from core.audit import log_audit
 from models.all import User, Role, StaffAttendance, Memo, StaffRoutine, LeaveRequest
 from schemas.staff import (
@@ -26,6 +33,20 @@ from datetime import datetime, timezone
 
 router = APIRouter()
 
+HR_VIEW_PERMS = ("admin_manager", "director", "human_resources", "head_of_department", "can_manage_accounts")
+
+
+def _serialize_staff(u: User, actor: User) -> StaffResponse:
+    can_view_sensitive = u.id == actor.id or has_permission(actor, *HR_VIEW_PERMS)
+    data = StaffResponse.model_validate(u)
+    data.role_name = u.role.name if u.role else None
+    if not can_view_sensitive:
+        data.salary_monthly = None
+        data.address = None
+        data.dob = None
+        data.identities = None
+    return data
+
 
 @router.get("/", response_model=List[StaffResponse])
 async def list_staff(
@@ -36,12 +57,7 @@ async def list_staff(
         select(User).options(selectinload(User.role)).order_by(User.full_name.asc())
     )
     users = result.scalars().all()
-    responses = []
-    for u in users:
-        data = StaffResponse.model_validate(u)
-        data.role_name = u.role.name if u.role else None
-        responses.append(data)
-    return responses
+    return [_serialize_staff(u, current_user) for u in users]
 
 
 @router.post("/", response_model=StaffResponse, status_code=status.HTTP_201_CREATED)
@@ -104,6 +120,8 @@ async def list_attendance(
         .options(selectinload(StaffAttendance.user))
         .order_by(StaffAttendance.clock_in.desc())
     )
+    if not has_permission(current_user, *HR_VIEW_PERMS):
+        query = query.where(StaffAttendance.user_id == current_user.id)
     if date:
         query = query.where(StaffAttendance.date == date)
     result = await db.execute(query)
@@ -121,9 +139,15 @@ async def clock_in(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    target_uid = current_user.id
+    if attendance.user_id != current_user.id:
+        if not has_permission(current_user, *HR_VIEW_PERMS):
+            raise HTTPException(status_code=403, detail="You may only clock in for yourself.")
+        target_uid = attendance.user_id
+
     now = datetime.now(timezone.utc)
     record = StaffAttendance(
-        user_id=attendance.user_id,
+        user_id=target_uid,
         clock_in=now,
         date=now.strftime("%Y-%m-%d"),
         notes=attendance.notes,
@@ -151,6 +175,8 @@ async def clock_out(
     record = result.scalars().first()
     if not record:
         raise HTTPException(status_code=404, detail="Attendance record not found")
+    if record.user_id != current_user.id and not has_permission(current_user, *HR_VIEW_PERMS):
+        raise HTTPException(status_code=403, detail="You may only clock out your own attendance session.")
     if record.clock_out:
         raise HTTPException(status_code=400, detail="Already clocked out")
 
@@ -169,11 +195,18 @@ async def list_memos(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    res = await db.execute(
+    stmt = (
         select(Memo)
         .options(selectinload(Memo.sender), selectinload(Memo.recipient))
         .order_by(Memo.created_at.desc())
     )
+    if not has_permission(current_user, "admin_manager", "director", "human_resources"):
+        stmt = stmt.where(
+            (Memo.recipient_id.is_(None))
+            | (Memo.recipient_id == current_user.id)
+            | (Memo.sender_id == current_user.id)
+        )
+    res = await db.execute(stmt)
     items = []
     for m in res.scalars().all():
         items.append(
@@ -233,11 +266,14 @@ async def list_routines(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    res = await db.execute(
+    stmt = (
         select(StaffRoutine)
         .options(selectinload(StaffRoutine.user))
         .order_by(StaffRoutine.routine_date.desc(), StaffRoutine.created_at.desc())
     )
+    if not has_permission(current_user, *HR_VIEW_PERMS):
+        stmt = stmt.where(StaffRoutine.user_id == current_user.id)
+    res = await db.execute(stmt)
     items = []
     for r in res.scalars().all():
         d = RoutineResponse.model_validate(r)
@@ -272,11 +308,14 @@ async def list_leave_requests(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    res = await db.execute(
+    stmt = (
         select(LeaveRequest)
         .options(selectinload(LeaveRequest.user), selectinload(LeaveRequest.reviewed_by))
         .order_by(LeaveRequest.created_at.desc())
     )
+    if not has_permission(current_user, *HR_VIEW_PERMS):
+        stmt = stmt.where(LeaveRequest.user_id == current_user.id)
+    res = await db.execute(stmt)
     items = []
     for lr in res.scalars().all():
         d = LeaveResponse.model_validate(lr)
@@ -350,9 +389,7 @@ async def get_staff_member(
     user = result.scalars().first()
     if not user:
         raise HTTPException(status_code=404, detail="Staff member not found")
-    data = StaffResponse.model_validate(user)
-    data.role_name = user.role.name if user.role else None
-    return data
+    return _serialize_staff(user, current_user)
 
 
 @router.patch("/{user_id}", response_model=StaffResponse)
@@ -387,6 +424,9 @@ async def update_staff_member(
     for field, value in updates.items():
         setattr(user, field, value)
 
+    if updates.get("is_active") is False:
+        await revoke_all_user_sessions(db, user.id)
+
     await log_audit(db, current_user, "STAFF_UPDATED", "user", user.id, {"full_name": user.full_name})
     await db.commit()
 
@@ -420,6 +460,7 @@ async def soft_delete_staff(
         snapshot.role_name = user.role.name if user.role else None
         snapshot.is_active = False
         try:
+            await revoke_all_user_sessions(db, user.id)
             await db.delete(user)
             await log_audit(db, current_user, "STAFF_DELETED", "user", user_id, {"full_name": snapshot.full_name})
             await db.commit()
@@ -432,6 +473,7 @@ async def soft_delete_staff(
             )
 
     user.is_active = False
+    await revoke_all_user_sessions(db, user.id)
     await log_audit(db, current_user, "STAFF_DEACTIVATED", "user", user.id, {"full_name": user.full_name})
     await db.commit()
     result = await db.execute(

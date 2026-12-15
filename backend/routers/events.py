@@ -1,3 +1,4 @@
+import html
 import re
 from datetime import datetime, timezone
 from typing import Optional
@@ -7,11 +8,13 @@ from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
-from core.database import get_db
-from core.security import get_current_user
 from core.audit import log_audit
+from core.database import get_db
 from core.email_dispatch import dispatch_nodemailer
+from core.rate_limit import limit_public_registration
 from core.referrals import resolve_referral_code
+from core.sanitize import sanitize_html, sanitize_safe_url
+from core.security import require_permission
 from models.all import EmailLog, EventCampaign, EventRegistration, User
 from schemas.events import (
     AdminEventRegistrationCreate,
@@ -24,6 +27,13 @@ from schemas.events import (
 )
 
 router = APIRouter()
+
+EVENTS_PERM = require_permission(
+    "can_manage_events", "can_manage_cms", "can_manage_crm", "approve_payments", "admin_manager", "director"
+)
+EVENTS_VERIFY_PERM = require_permission(
+    "approve_payments", "payment_authorization", "can_manage_events", "admin_manager", "director"
+)
 
 
 def _slugify(text: str) -> str:
@@ -116,42 +126,45 @@ def _serialize_registration(r: EventRegistration) -> dict:
 
 
 def _build_event_email_html(ev: EventCampaign, attendee_name: str, pending_payment: bool = False) -> str:
+    safe_title = html.escape(ev.title or "")
+    safe_attendee = html.escape(attendee_name or "")
     links_html = ""
     if not pending_payment:
         parts = []
-        if ev.whatsapp_group_url:
-            parts.append(f"<p><a href='{ev.whatsapp_group_url}' style='color:#6b21a8;font-weight:bold;'>Join Event WhatsApp Group</a></p>")
-        if ev.meeting_url:
-            parts.append(f"<p><a href='{ev.meeting_url}' style='color:#6b21a8;font-weight:bold;'>Direct Access / Meeting Link</a></p>")
-        if ev.brochure_url:
-            parts.append(f"<p><a href='{ev.brochure_url}' style='color:#6b21a8;'>Download Brochure / Brief</a></p>")
+        if ev.whatsapp_group_url and (safe_wa := sanitize_safe_url(ev.whatsapp_group_url, allow_relative=False)):
+            parts.append(f"<p><a href='{html.escape(safe_wa)}' style='color:#6b21a8;font-weight:bold;'>Join Event WhatsApp Group</a></p>")
+        if ev.meeting_url and (safe_mt := sanitize_safe_url(ev.meeting_url, allow_relative=False)):
+            parts.append(f"<p><a href='{html.escape(safe_mt)}' style='color:#6b21a8;font-weight:bold;'>Direct Access / Meeting Link</a></p>")
+        if ev.brochure_url and (safe_br := sanitize_safe_url(ev.brochure_url, allow_relative=True)):
+            parts.append(f"<p><a href='{html.escape(safe_br)}' style='color:#6b21a8;'>Download Brochure / Brief</a></p>")
         if parts:
             links_html = "<div style='padding:14px;background:#f5f3ff;border-radius:8px;margin:14px 0;'>" + "".join(parts) + "</div>"
 
     if pending_payment:
         return (
             f"<div style='font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#1f2937;'>"
-            f"<h2 style='color:#6b21a8;'>{ev.title} — Payment Proof Received</h2>"
-            f"<p>Hello <strong>{attendee_name}</strong>,</p>"
-            f"<p>We have received your registration and transfer receipt for <strong>{ev.title}</strong>.</p>"
+            f"<h2 style='color:#6b21a8;'>{safe_title} — Payment Proof Received</h2>"
+            f"<p>Hello <strong>{safe_attendee}</strong>,</p>"
+            f"<p>We have received your registration and transfer receipt for <strong>{safe_title}</strong>.</p>"
             f"<p>Our Accounts team is currently verifying your payment. Once confirmed, we will send your access link and seat confirmation immediately.</p>"
             f"<p style='font-size:12px;color:#6b7280;'>— De Reality Spec Ltd.</p>"
             f"</div>"
         )
 
-    custom_body = (ev.email_body_html or "").strip()
+    custom_body = sanitize_html((ev.email_body_html or "").strip())
     if custom_body:
         body_section = f"<div style='margin:12px 0;'>{custom_body}</div>"
     else:
+        safe_date = html.escape(ev.event_date_label or "")
         body_section = (
-            f"<p>Your seat/spot for <strong>{ev.title}</strong> is confirmed!</p>"
-            + (f"<p><strong>Schedule / Offer Window:</strong> {ev.event_date_label}</p>" if ev.event_date_label else "")
+            f"<p>Your seat/spot for <strong>{safe_title}</strong> is confirmed!</p>"
+            + (f"<p><strong>Schedule / Offer Window:</strong> {safe_date}</p>" if safe_date else "")
         )
 
     return (
         f"<div style='font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#1f2937;'>"
-        f"<h2 style='color:#6b21a8;'>{ev.title}</h2>"
-        f"<p>Hello <strong>{attendee_name}</strong>,</p>"
+        f"<h2 style='color:#6b21a8;'>{safe_title}</h2>"
+        f"<p>Hello <strong>{safe_attendee}</strong>,</p>"
         f"{body_section}"
         f"{links_html}"
         f"<p style='font-size:12px;color:#6b7280;'>— De Reality Spec Ltd.</p>"
@@ -190,16 +203,16 @@ async def get_public_event_by_slug(slug: str, db: AsyncSession = Depends(get_db)
     return _serialize_event(ev, regs, include_secret_links=False)
 
 
-@router.post("/public/{slug}/register", status_code=status.HTTP_201_CREATED)
+@router.post("/public/{slug}/register", status_code=status.HTTP_201_CREATED, dependencies=[Depends(limit_public_registration)])
 async def register_for_public_event(
     slug: str,
     payload: PublicEventRegistrationRequest,
     db: AsyncSession = Depends(get_db),
 ):
-    """Public registration for Free or Paid events/campaigns with referral attribution and multi-receipt proof."""
+    """Public registration for Free or Paid events/campaigns under row lock to prevent slot oversell."""
     ev = (
         await db.execute(
-            select(EventCampaign).where(EventCampaign.slug == slug, EventCampaign.is_published.is_(True))
+            select(EventCampaign).where(EventCampaign.slug == slug, EventCampaign.is_published.is_(True)).with_for_update()
         )
     ).scalars().first()
     if not ev:
@@ -223,7 +236,14 @@ async def register_for_public_event(
     if ev.max_slots and len(existing_regs) >= ev.max_slots:
         raise HTTPException(status_code=400, detail="All available slots for this event are filled.")
 
-    receipts = [r.model_dump() for r in (payload.proof_receipts or [])]
+    receipts = []
+    for r in (payload.proof_receipts or []):
+        item = r.model_dump()
+        safe_u = sanitize_safe_url(item.get("url"), allow_relative=True)
+        if not safe_u:
+            raise HTTPException(status_code=400, detail="Invalid proof receipt URL.")
+        item["url"] = safe_u
+        receipts.append(item)
     if ev.is_paid:
         if not receipts:
             raise HTTPException(
@@ -306,7 +326,7 @@ async def register_for_public_event(
 @router.get("/")
 async def list_all_events(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(EVENTS_PERM),
 ):
     events = (await db.execute(select(EventCampaign).order_by(EventCampaign.created_at.desc()))).scalars().all()
     all_regs = (await db.execute(select(EventRegistration))).scalars().all()
@@ -320,7 +340,7 @@ async def list_all_events(
 async def create_event(
     payload: EventCampaignCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(EVENTS_PERM),
 ):
     slug = _slugify(payload.slug or payload.title)
     dup = (await db.execute(select(EventCampaign.id).where(EventCampaign.slug == slug))).scalar()
@@ -330,6 +350,7 @@ async def create_event(
     data = payload.model_dump()
     data["slug"] = slug
     data["highlights_json"] = [h.model_dump() for h in payload.highlights_json]
+    data["email_body_html"] = sanitize_html(data.get("email_body_html")) if data.get("email_body_html") else None
     data["created_by_id"] = current_user.id
 
     ev = EventCampaign(**data)
@@ -346,7 +367,7 @@ async def update_event(
     event_id: UUID,
     payload: EventCampaignUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(EVENTS_PERM),
 ):
     ev = (await db.execute(select(EventCampaign).where(EventCampaign.id == event_id))).scalars().first()
     if not ev:
@@ -369,6 +390,8 @@ async def update_event(
         data["highlights_json"] = [
             h.model_dump() if hasattr(h, "model_dump") else h for h in data["highlights_json"]
         ]
+    if "email_body_html" in data and data["email_body_html"] is not None:
+        data["email_body_html"] = sanitize_html(data["email_body_html"])
 
     for k, v in data.items():
         setattr(ev, k, v)
@@ -383,7 +406,7 @@ async def update_event(
 async def delete_event(
     event_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(EVENTS_PERM),
 ):
     ev = (await db.execute(select(EventCampaign).where(EventCampaign.id == event_id))).scalars().first()
     if not ev:
@@ -397,7 +420,7 @@ async def delete_event(
 async def list_event_registrations(
     event_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(EVENTS_PERM),
 ):
     regs = (
         await db.execute(
@@ -418,7 +441,7 @@ async def verify_event_registration(
     reg_id: UUID,
     payload: VerifyRegistrationRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(EVENTS_VERIFY_PERM),
 ):
     reg = (
         await db.execute(
@@ -476,7 +499,7 @@ async def admin_create_event_registration(
     event_id: UUID,
     payload: AdminEventRegistrationCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(EVENTS_PERM),
 ):
     """Allow admins to manually add a participant to an event list."""
     ev = (await db.execute(select(EventCampaign).where(EventCampaign.id == event_id))).scalars().first()
@@ -523,7 +546,7 @@ async def admin_update_event_registration(
     reg_id: UUID,
     payload: AdminEventRegistrationUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(EVENTS_PERM),
 ):
     """Edit participant details, referrer attribution, notes, or status (e.g. mark cancelled to free a slot)."""
     reg = (
@@ -574,7 +597,7 @@ async def admin_update_event_registration(
 async def admin_delete_event_registration(
     reg_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(EVENTS_PERM),
 ):
     """Delete a duplicate/withdrawn participant record and free up their event slot."""
     reg = (await db.execute(select(EventRegistration).where(EventRegistration.id == reg_id))).scalars().first()
@@ -590,9 +613,9 @@ async def blast_event_registrants(
     event_id: UUID,
     payload: EventBlastRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(EVENTS_PERM),
 ):
-    """Send an email update/reminder to registrants of a specific event/campaign."""
+    """Send an HTML-sanitized email update/reminder to registrants of a specific event/campaign."""
     ev = (await db.execute(select(EventCampaign).where(EventCampaign.id == event_id))).scalars().first()
     if not ev:
         raise HTTPException(status_code=404, detail="Event not found")
@@ -607,15 +630,16 @@ async def blast_event_registrants(
     if not regs:
         raise HTTPException(status_code=400, detail="No matching registrants to email.")
 
+    safe_blast_html = sanitize_html(payload.body_html)
     results = []
     for r in regs:
-        st, resp = await dispatch_nodemailer(r.email, payload.subject, payload.body_html)
+        st, resp = await dispatch_nodemailer(r.email, payload.subject, safe_blast_html)
         db.add(
             EmailLog(
                 recipient_email=r.email,
                 recipient_name=r.full_name,
                 subject=payload.subject,
-                body_html=payload.body_html,
+                body_html=safe_blast_html,
                 category="event_blast",
                 status=st,
                 provider_response=resp,

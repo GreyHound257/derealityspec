@@ -1,6 +1,6 @@
 import enum
 import uuid
-from sqlalchemy import Column, String, Float, ForeignKey, DateTime, Enum, Boolean, Integer, Text
+from sqlalchemy import Column, String, Float, ForeignKey, DateTime, Enum, Boolean, Integer, Text, CheckConstraint, UniqueConstraint, Index
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
@@ -136,6 +136,15 @@ class Client(Base):
 
 class Plot(Base):
     __tablename__ = "plots"
+    __table_args__ = (
+        UniqueConstraint("estate_id", "plot_number", name="uq_plots_estate_plot_number"),
+        CheckConstraint("size_sqm >= 0", name="ck_plots_size_nonneg"),
+        CheckConstraint("rate_per_sqm >= 0", name="ck_plots_rate_nonneg"),
+        CheckConstraint("total_price >= 0", name="ck_plots_total_nonneg"),
+        CheckConstraint("discount >= 0", name="ck_plots_discount_nonneg"),
+        CheckConstraint("interest >= 0", name="ck_plots_interest_nonneg"),
+        CheckConstraint("markup >= 0", name="ck_plots_markup_nonneg"),
+    )
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
     plot_number = Column(String, index=True, nullable=False)
@@ -177,6 +186,9 @@ class PlotInstallment(Base):
 
 class Payment(Base):
     __tablename__ = "payments"
+    __table_args__ = (
+        CheckConstraint("amount > 0", name="ck_payments_amount_positive"),
+    )
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
     plot_id = Column(UUID(as_uuid=True), ForeignKey("plots.id"), nullable=True)
@@ -236,6 +248,11 @@ class OfficeExpense(Base):
 
 class AgentPay(Base):
     __tablename__ = "agent_pay"
+    __table_args__ = (
+        UniqueConstraint("payment_id", "agent_id", name="uq_agent_pay_payment_agent"),
+        CheckConstraint("commission_percentage >= 0 AND commission_percentage <= 100", name="ck_agent_pay_pct_bounds"),
+        CheckConstraint("payout_amount >= 0", name="ck_agent_pay_amount_nonneg"),
+    )
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
     agent_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False)
@@ -544,3 +561,33 @@ class ShortLink(Base):
 
     event = relationship("EventCampaign")
     created_by = relationship("User", foreign_keys=[created_by_id])
+
+
+class UserSession(Base):
+    __tablename__ = "user_sessions"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    role_rank = Column(Integer, default=20, nullable=False, server_default="20")
+    idle_timeout_minutes = Column(Integer, default=30, nullable=False, server_default="30")
+    last_active_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    revoked_at = Column(DateTime(timezone=True), nullable=True)
+    ip_address = Column(String, nullable=True)
+    user_agent = Column(String, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    user = relationship("User", foreign_keys=[user_id])
+
+
+class PasswordResetToken(Base):
+    __tablename__ = "password_reset_tokens"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    token_hash = Column(String(64), unique=True, index=True, nullable=False)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    used_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    user = relationship("User", foreign_keys=[user_id])

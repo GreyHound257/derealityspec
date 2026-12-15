@@ -1,20 +1,31 @@
+from datetime import datetime, timezone
+from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from core.database import get_db
-from core.security import get_current_user, require_permission
 from core.audit import log_audit
-from models.all import CmsSetting, CmsPage, CmsPost, User
-from schemas.crm_cms import CmsSettingsUpdate, CmsPageCreate, CmsPageUpdate, CmsPageSubmission, CmsPostCreate, CmsPostUpdate
-from uuid import UUID
-from datetime import datetime, timezone
+from core.database import get_db
+from core.rate_limit import limit_public_submission
+from core.sanitize import sanitize_html, sanitize_safe_url
+from core.security import require_permission
+from models.all import CmsPage, CmsPost, CmsSetting, User
+from schemas.crm_cms import (
+    CmsPageCreate,
+    CmsPageSubmission,
+    CmsPageUpdate,
+    CmsPostCreate,
+    CmsPostUpdate,
+    CmsSettingsUpdate,
+)
 
 router = APIRouter()
+
+CMS_PERM = require_permission("can_manage_cms", "content_creator", "admin_manager", "director")
 
 
 @router.get("/public")
 async def get_public_cms(db: AsyncSession = Depends(get_db)):
-    """Unauthenticated endpoint serving live CMS settings, published pages, and blog posts."""
+    """Unauthenticated endpoint serving sanitized live CMS settings, published pages, and blog posts."""
     s_res = await db.execute(select(CmsSetting).limit(1))
     settings = s_res.scalars().first()
     p_res = await db.execute(select(CmsPage).where(CmsPage.is_published == True).order_by(CmsPage.created_at.asc()))
@@ -30,7 +41,7 @@ async def get_public_cms(db: AsyncSession = Depends(get_db)):
             "office_address": settings.office_address if settings else "14 Admiralty Way, Lekki Phase 1, Lagos, Nigeria",
             "hero_title": settings.hero_title if settings else "Secure Your Land Today",
             "hero_subtitle": settings.hero_subtitle if settings else "",
-            "about_html": settings.about_html if settings else "",
+            "about_html": sanitize_html(settings.about_html) if settings else "",
             "services_json": settings.services_json if settings else [],
             "testimonials_json": settings.testimonials_json if settings else [],
             "sliders_json": settings.sliders_json if settings else [],
@@ -38,7 +49,7 @@ async def get_public_cms(db: AsyncSession = Depends(get_db)):
             "management_json": settings.management_json if settings else [],
         },
         "pages": [
-            {"id": str(p.id), "title": p.title, "slug": p.slug, "content_html": p.content_html}
+            {"id": str(p.id), "title": p.title, "slug": p.slug, "content_html": sanitize_html(p.content_html)}
             for p in pages
         ],
         "posts": [
@@ -47,7 +58,7 @@ async def get_public_cms(db: AsyncSession = Depends(get_db)):
                 "title": post.title,
                 "slug": post.slug,
                 "summary": post.summary,
-                "content_html": post.content_html,
+                "content_html": sanitize_html(post.content_html),
                 "cover_image_url": post.cover_image_url,
                 "created_at": post.created_at.isoformat() if post.created_at else None,
             }
@@ -59,7 +70,7 @@ async def get_public_cms(db: AsyncSession = Depends(get_db)):
 @router.get("/settings")
 async def get_cms_settings(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(CMS_PERM),
 ):
     res = await db.execute(select(CmsSetting).limit(1))
     s = res.scalars().first()
@@ -75,14 +86,17 @@ async def get_cms_settings(
 async def update_cms_settings(
     payload: CmsSettingsUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_permission("can_manage_cms", "content_creator", "admin_manager", "director")),
+    current_user: User = Depends(CMS_PERM),
 ):
     res = await db.execute(select(CmsSetting).limit(1))
     s = res.scalars().first()
     if not s:
         s = CmsSetting()
         db.add(s)
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    updates = payload.model_dump(exclude_unset=True)
+    if "about_html" in updates and updates["about_html"] is not None:
+        updates["about_html"] = sanitize_html(updates["about_html"])
+    for field, value in updates.items():
         setattr(s, field, value)
     await log_audit(db, current_user, "CMS_SETTINGS_UPDATED", "cms", s.id, {})
     await db.commit()
@@ -93,7 +107,7 @@ async def update_cms_settings(
 @router.get("/pages")
 async def list_cms_pages(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(CMS_PERM),
 ):
     res = await db.execute(select(CmsPage).order_by(CmsPage.created_at.desc()))
     return res.scalars().all()
@@ -103,12 +117,14 @@ async def list_cms_pages(
 async def create_cms_page(
     payload: CmsPageCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_permission("can_manage_cms", "content_creator", "admin_manager", "director")),
+    current_user: User = Depends(CMS_PERM),
 ):
     existing = await db.execute(select(CmsPage).where(CmsPage.slug == payload.slug))
     if existing.scalars().first():
         raise HTTPException(status_code=400, detail="Page slug already exists")
-    page = CmsPage(**payload.model_dump(), submissions=[])
+    data = payload.model_dump()
+    data["content_html"] = sanitize_html(data.get("content_html"))
+    page = CmsPage(**data, submissions=[])
     db.add(page)
     await db.flush()
     await log_audit(db, current_user, "CMS_PAGE_CREATED", "cms_page", page.id, {"title": page.title})
@@ -122,13 +138,16 @@ async def update_cms_page(
     page_id: UUID,
     payload: CmsPageUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_permission("can_manage_cms", "content_creator", "admin_manager", "director")),
+    current_user: User = Depends(CMS_PERM),
 ):
     res = await db.execute(select(CmsPage).where(CmsPage.id == page_id))
     page = res.scalars().first()
     if not page:
         raise HTTPException(status_code=404, detail="Page not found")
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    updates = payload.model_dump(exclude_unset=True)
+    if "content_html" in updates and updates["content_html"] is not None:
+        updates["content_html"] = sanitize_html(updates["content_html"])
+    for field, value in updates.items():
         setattr(page, field, value)
     await log_audit(db, current_user, "CMS_PAGE_UPDATED", "cms_page", page.id, {"title": page.title})
     await db.commit()
@@ -140,19 +159,20 @@ async def update_cms_page(
 async def delete_cms_page(
     page_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_permission("can_manage_cms", "content_creator", "admin_manager", "director")),
+    current_user: User = Depends(CMS_PERM),
 ):
     res = await db.execute(select(CmsPage).where(CmsPage.id == page_id))
     page = res.scalars().first()
     if not page:
         raise HTTPException(status_code=404, detail="Page not found")
+    await log_audit(db, current_user, "CMS_PAGE_DELETED", "cms_page", page.id, {"title": page.title})
     await db.delete(page)
     await db.commit()
 
 
-@router.post("/pages/{slug}/submit")
+@router.post("/pages/{slug}/submit", dependencies=[Depends(limit_public_submission)])
 async def submit_cms_page_form(slug: str, payload: CmsPageSubmission, db: AsyncSession = Depends(get_db)):
-    res = await db.execute(select(CmsPage).where(CmsPage.slug == slug))
+    res = await db.execute(select(CmsPage).where(CmsPage.slug == slug, CmsPage.is_published == True))
     page = res.scalars().first()
     if not page:
         raise HTTPException(status_code=404, detail="Page not found")
@@ -163,12 +183,10 @@ async def submit_cms_page_form(slug: str, payload: CmsPageSubmission, db: AsyncS
     return {"message": "Submission received"}
 
 
-# ─── Blog Posts (CMS + SEO) ──────────────────────────────────────────────────
-
 @router.get("/posts")
 async def list_cms_posts(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(CMS_PERM),
 ):
     res = await db.execute(select(CmsPost).order_by(CmsPost.created_at.desc()))
     return res.scalars().all()
@@ -185,7 +203,7 @@ async def get_public_cms_post(slug: str, db: AsyncSession = Depends(get_db)):
         "title": post.title,
         "slug": post.slug,
         "summary": post.summary,
-        "content_html": post.content_html,
+        "content_html": sanitize_html(post.content_html),
         "cover_image_url": post.cover_image_url,
         "created_at": post.created_at.isoformat() if post.created_at else None,
     }
@@ -195,12 +213,19 @@ async def get_public_cms_post(slug: str, db: AsyncSession = Depends(get_db)):
 async def create_cms_post(
     payload: CmsPostCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_permission("can_manage_cms", "content_creator", "admin_manager", "director")),
+    current_user: User = Depends(CMS_PERM),
 ):
     existing = await db.execute(select(CmsPost).where(CmsPost.slug == payload.slug))
     if existing.scalars().first():
         raise HTTPException(status_code=400, detail="Post slug already exists")
-    post = CmsPost(**payload.model_dump())
+    data = payload.model_dump()
+    data["content_html"] = sanitize_html(data.get("content_html"))
+    if data.get("cover_image_url"):
+        safe_cover = sanitize_safe_url(data["cover_image_url"], allow_relative=True)
+        if not safe_cover:
+            raise HTTPException(status_code=400, detail="Invalid cover_image_url.")
+        data["cover_image_url"] = safe_cover
+    post = CmsPost(**data)
     db.add(post)
     await db.flush()
     await log_audit(db, current_user, "CMS_POST_CREATED", "cms_post", post.id, {"title": post.title})
@@ -214,13 +239,21 @@ async def update_cms_post(
     post_id: UUID,
     payload: CmsPostUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_permission("can_manage_cms", "content_creator", "admin_manager", "director")),
+    current_user: User = Depends(CMS_PERM),
 ):
     res = await db.execute(select(CmsPost).where(CmsPost.id == post_id))
     post = res.scalars().first()
     if not post:
         raise HTTPException(status_code=404, detail="Article not found")
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    updates = payload.model_dump(exclude_unset=True)
+    if "content_html" in updates and updates["content_html"] is not None:
+        updates["content_html"] = sanitize_html(updates["content_html"])
+    if "cover_image_url" in updates and updates["cover_image_url"]:
+        safe_cover = sanitize_safe_url(updates["cover_image_url"], allow_relative=True)
+        if not safe_cover:
+            raise HTTPException(status_code=400, detail="Invalid cover_image_url.")
+        updates["cover_image_url"] = safe_cover
+    for field, value in updates.items():
         setattr(post, field, value)
     await log_audit(db, current_user, "CMS_POST_UPDATED", "cms_post", post.id, {"title": post.title})
     await db.commit()
@@ -232,11 +265,12 @@ async def update_cms_post(
 async def delete_cms_post(
     post_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_permission("can_manage_cms", "content_creator", "admin_manager", "director")),
+    current_user: User = Depends(CMS_PERM),
 ):
     res = await db.execute(select(CmsPost).where(CmsPost.id == post_id))
     post = res.scalars().first()
     if not post:
         raise HTTPException(status_code=404, detail="Article not found")
+    await log_audit(db, current_user, "CMS_POST_DELETED", "cms_post", post.id, {"title": post.title})
     await db.delete(post)
     await db.commit()

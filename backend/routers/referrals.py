@@ -1,3 +1,4 @@
+import html
 import secrets
 from typing import Optional
 from uuid import UUID
@@ -6,11 +7,13 @@ from pydantic import BaseModel, EmailStr
 from sqlalchemy import func, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from core.database import get_db
-from core.security import get_current_user
 from core.audit import log_audit
+from core.database import get_db
 from core.email_dispatch import dispatch_nodemailer
+from core.rate_limit import limit_public_submission
 from core.referrals import resolve_referral_code
+from core.sanitize import sanitize_safe_url
+from core.security import require_permission
 from models.all import (
     Client,
     EmailLog,
@@ -20,6 +23,10 @@ from models.all import (
 )
 
 router = APIRouter()
+
+REFERRALS_PERM = require_permission(
+    "can_manage_events", "can_manage_crm", "human_resources", "approve_payments", "admin_manager", "director"
+)
 
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
@@ -65,14 +72,17 @@ async def _generate_unique_code(db: AsyncSession, prefix: str = "DRS-REF") -> st
 
 
 def _build_welcome_email_html(name: str, code: str, link: str) -> str:
+    safe_name = html.escape(name or "")
+    safe_code = html.escape(code or "")
+    safe_link = html.escape(sanitize_safe_url(link, allow_relative=True) or "https://derealityspec.vercel.app")
     return (
         f"<div style='font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#1f2937;'>"
         f"<h2 style='color:#6b21a8;'>Welcome to the De Reality Spec Referral Network</h2>"
-        f"<p>Hello <strong>{name}</strong>,</p>"
+        f"<p>Hello <strong>{safe_name}</strong>,</p>"
         f"<p>Your personal referral profile is active. Share your code or referral link with friends, family, and prospective investors:</p>"
         f"<div style='padding:16px;background:#f5f3ff;border:1px solid #ddd6fe;border-radius:8px;margin:16px 0;'>"
-        f"<p style='margin:0 0 8px 0;'><strong>Your Referral Code:</strong> <span style='font-family:monospace;font-size:16px;color:#6b21a8;'>{code}</span></p>"
-        f"<p style='margin:0;'><strong>Your Shareable Link:</strong><br/><a href='{link}' style='color:#6b21a8;word-break:break-all;'>{link}</a></p>"
+        f"<p style='margin:0 0 8px 0;'><strong>Your Referral Code:</strong> <span style='font-family:monospace;font-size:16px;color:#6b21a8;'>{safe_code}</span></p>"
+        f"<p style='margin:0;'><strong>Your Shareable Link:</strong><br/><a href='{safe_link}' style='color:#6b21a8;word-break:break-all;'>{safe_link}</a></p>"
         f"</div>"
         f"<p style='font-size:13px;color:#4b5563;'>Anyone who registers through your link or enters your code will be attributed to you automatically.</p>"
         f"<p style='font-size:12px;color:#6b7280;'>— De Reality Spec Ltd.</p>"
@@ -80,7 +90,7 @@ def _build_welcome_email_html(name: str, code: str, link: str) -> str:
     )
 
 
-@router.get("/lookup")
+@router.get("/lookup", dependencies=[Depends(limit_public_submission)])
 async def lookup_referral(
     code: str = Query("", min_length=1),
     db: AsyncSession = Depends(get_db),
@@ -107,7 +117,7 @@ async def lookup_referral(
 @router.get("/external")
 async def list_external_referrers(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(REFERRALS_PERM),
 ):
     """List external advocates/referrers with conversion counts and typed-referrer mentions."""
     refs = (await db.execute(select(ExternalReferrer).order_by(ExternalReferrer.created_at.desc()))).scalars().all()
@@ -169,7 +179,7 @@ async def list_external_referrers(
 async def create_external_referrer(
     payload: ExternalReferrerCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(REFERRALS_PERM),
 ):
     """Register an external referrer/advocate, issue a unique referral code, and optionally email their link."""
     norm_email = payload.email.strip().lower()
@@ -248,7 +258,7 @@ async def update_external_referrer(
     ref_id: UUID,
     payload: ExternalReferrerUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(REFERRALS_PERM),
 ):
     ext = (await db.execute(select(ExternalReferrer).where(ExternalReferrer.id == ref_id))).scalars().first()
     if not ext:
@@ -284,7 +294,7 @@ async def send_referrer_link_email(
     ref_id: UUID,
     payload: SendReferrerLinkRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(REFERRALS_PERM),
 ):
     ext = (await db.execute(select(ExternalReferrer).where(ExternalReferrer.id == ref_id))).scalars().first()
     if not ext:
@@ -317,7 +327,7 @@ async def send_referrer_link_email(
 async def delete_external_referrer(
     ref_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(REFERRALS_PERM),
 ):
     ext = (await db.execute(select(ExternalReferrer).where(ExternalReferrer.id == ref_id))).scalars().first()
     if not ext:

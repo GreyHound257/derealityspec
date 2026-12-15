@@ -22,7 +22,17 @@ export default function PortalGuard({ children }: { children: React.ReactNode })
       }
     };
 
+    const onExpired = () => {
+      setIsAuthenticated(false);
+      if (!pathname.includes("/login")) {
+        router.replace("/portal/login?reason=expired");
+      }
+    };
+    window.addEventListener("drs:session-expired", onExpired);
     checkAuth();
+    return () => {
+      window.removeEventListener("drs:session-expired", onExpired);
+    };
   }, [router, pathname]);
 
   if (!isAuthenticated) {

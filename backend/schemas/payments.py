@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from typing import Optional
 from uuid import UUID
 from datetime import datetime
@@ -9,17 +9,17 @@ class PaymentCreate(BaseModel):
     plot_id: Optional[UUID] = None
     client_id: Optional[UUID] = None
     user_id: Optional[UUID] = None
-    amount: float
-    payment_method: str = "Bank Transfer"
-    bank_description: Optional[str] = None
-    payment_date: Optional[str] = None
-    proof_of_receipt_url: Optional[str] = None
+    amount: float = Field(gt=0, le=100_000_000_000)
+    payment_method: str = Field(default="Bank Transfer", max_length=64)
+    bank_description: Optional[str] = Field(default=None, max_length=500)
+    payment_date: Optional[str] = Field(default=None, max_length=32)
+    proof_of_receipt_url: Optional[str] = Field(default=None, max_length=1000)
     auto_approve: bool = False
 
 
 class PaymentApprove(BaseModel):
     verified_by_admin_id: Optional[UUID] = None
-    commission_percentage: float = 10.0
+    commission_percentage: float = Field(default=10.0, ge=0.0, le=100.0)
 
 
 class PaymentResponse(BaseModel):
@@ -44,12 +44,12 @@ class PaymentResponse(BaseModel):
 
 
 class OfficeExpenseCreate(BaseModel):
-    expense_type: str
-    item: str
+    expense_type: str = Field(min_length=1, max_length=100)
+    item: str = Field(min_length=1, max_length=200)
     given_to_id: Optional[UUID] = None
-    amount: float
-    expense_date: str
-    description: Optional[str] = None
+    amount: float = Field(gt=0, le=100_000_000_000)
+    expense_date: str = Field(min_length=1, max_length=32)
+    description: Optional[str] = Field(default=None, max_length=1000)
 
 
 class OfficeExpenseResponse(BaseModel):

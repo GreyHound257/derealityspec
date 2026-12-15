@@ -19,20 +19,35 @@ export interface ApiFetchOptions extends RequestInit {
   timeoutMs?: number;
 }
 
+function getCookieValue(name: string): string {
+  if (typeof document === "undefined") return "";
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = document.cookie.match(new RegExp(`(?:^|;\\s*)${escaped}=([^;]*)`));
+  return match ? decodeURIComponent(match[1]) : "";
+}
+
 /**
- * Wrapper around native fetch with HTTP-only cookie JWT auth, timeout guard, and FormData support.
+ * Wrapper around native fetch with HTTP-only cookie JWT auth, CSRF double-submit header, timeout guard, and FormData support.
  */
 export async function apiFetch(endpoint: string, options: ApiFetchOptions = {}) {
   const { timeoutMs = 30000, ...fetchOptions } = options;
   const isFormData =
     typeof FormData !== "undefined" && fetchOptions.body instanceof FormData;
 
+  const method = (fetchOptions.method || "GET").toUpperCase();
   const headers: Record<string, string> = isFormData
     ? { ...(fetchOptions.headers as Record<string, string>) }
     : {
         "Content-Type": "application/json",
         ...(fetchOptions.headers as Record<string, string>),
       };
+
+  if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
+    const csrf = getCookieValue("csrf_token");
+    if (csrf && !headers["X-CSRF-Token"] && !headers["x-csrf-token"]) {
+      headers["X-CSRF-Token"] = csrf;
+    }
+  }
 
   const controller = new AbortController();
   const externalSignal = fetchOptions.signal;
@@ -91,6 +106,17 @@ export async function apiFetch(endpoint: string, options: ApiFetchOptions = {}) 
       }
     } catch {
       errorMessage = response.statusText || errorMessage;
+    }
+    if (
+      response.status === 401 &&
+      typeof window !== "undefined" &&
+      !endpoint.startsWith("/auth/login") &&
+      !endpoint.startsWith("/auth/reset-password") &&
+      !endpoint.startsWith("/auth/forgot-password")
+    ) {
+      window.dispatchEvent(
+        new CustomEvent("drs:session-expired", { detail: { message: errorMessage } })
+      );
     }
     throw new ApiError(errorMessage, response.status);
   }

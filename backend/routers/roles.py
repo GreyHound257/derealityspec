@@ -66,6 +66,8 @@ async def create_role(
     new_rank = get_role_rank(role.name, normalized)
     if new_rank >= 100 and actor_rank < 100:
         raise HTTPException(status_code=403, detail="Only a Super Admin can create a full-control Super Admin role.")
+    if new_rank > actor_rank:
+        raise HTTPException(status_code=403, detail="You cannot create a role ranked higher than your own.")
 
     new_role = Role(name=role.name, permissions=normalized)
     db.add(new_role)
@@ -102,8 +104,11 @@ async def update_role(
         role.name = update.name
     if update.permissions is not None:
         normalized = _normalize_permissions(update.permissions, role.permissions)
-        if get_role_rank(role.name, normalized) >= 100 and actor_rank < 100:
+        new_rank = get_role_rank(role.name, normalized)
+        if new_rank >= 100 and actor_rank < 100:
             raise HTTPException(status_code=403, detail="Only a Super Admin can grant Admin Manager (full control).")
+        if new_rank > actor_rank:
+            raise HTTPException(status_code=403, detail="You cannot elevate a role above your own organizational rank.")
         role.permissions = normalized
 
     await log_audit(db, current_user, "ROLE_UPDATED", "role", role.id, {"name": role.name})

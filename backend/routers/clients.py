@@ -1,39 +1,52 @@
-from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from datetime import date, timedelta
+from typing import List, Literal, Optional
+from uuid import UUID
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
-from core.database import get_db
-from core.security import get_current_user, require_permission
 from core.audit import log_audit
+from core.database import get_db
+from core.security import get_current_user, has_permission, require_permission
 from models.all import (
-    Client,
-    ClientStatus,
-    Plot,
-    PlotStatus,
-    PlotInstallment,
-    Payment,
-    PaymentStatus,
-    ServicePayment,
     AgentPay,
     AuditLog,
+    Client,
+    ClientStatus,
     CrmSetting,
+    Payment,
+    PaymentStatus,
+    Plot,
+    PlotInstallment,
+    PlotStatus,
+    ServicePayment,
     User,
 )
 from schemas.clients import (
     ClientCreate,
-    ClientUpdate,
-    ClientStatusUpdate,
-    ClientResponse,
     ClientPurchaseCreate,
+    ClientResponse,
+    ClientStatusUpdate,
+    ClientUpdate,
     ServicePaymentCreate,
     ServicePaymentResponse,
 )
-from typing import List, Literal, Optional
-from uuid import UUID
-from datetime import date, timedelta
 
 router = APIRouter()
+
+CLIENT_MANAGER_PERMS = (
+    "can_manage_clients",
+    "can_manage_crm",
+    "approve_payments",
+    "payment_authorization",
+    "can_manage_payments",
+    "can_manage_estates",
+    "accountant",
+    "human_resources",
+    "admin_manager",
+    "director",
+)
 
 
 def _serialize_client(c: Client) -> ClientResponse:
@@ -68,12 +81,12 @@ def _serialize_client(c: Client) -> ClientResponse:
 
 @router.get("/", response_model=List[ClientResponse])
 async def list_clients(
-    skip: int = 0,
-    limit: int = 200,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(200, ge=1, le=500),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    result = await db.execute(
+    stmt = (
         select(Client)
         .options(
             selectinload(Client.referred_by),
@@ -81,23 +94,26 @@ async def list_clients(
             selectinload(Client.estate),
         )
         .order_by(Client.created_at.desc())
-        .offset(skip)
-        .limit(limit)
     )
+    if not has_permission(current_user, *CLIENT_MANAGER_PERMS):
+        stmt = stmt.where(Client.referred_by_id == current_user.id)
+    result = await db.execute(stmt.offset(skip).limit(limit))
     return [_serialize_client(c) for c in result.scalars().all()]
 
 
 class ApplyPenaltyRequest(BaseModel):
     mode: Literal["percent", "fixed"]
-    value: float
+    value: float = Field(gt=0, le=100_000_000_000)
     base: Literal["monthly", "balance", "total"] = "monthly"
-    note: Optional[str] = None
+    note: Optional[str] = Field(default=None, max_length=500)
 
 
 @router.get("/debtors/list")
 async def list_debtors(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(
+        require_permission("approve_payments", "payment_authorization", "can_manage_crm", "accountant", "admin_manager", "director")
+    ),
 ):
     """Categorize clients with unpaid balances and compute monthly installment due + warning window."""
     cfg_res = await db.execute(select(CrmSetting).where(CrmSetting.key == "debtors_automation"))
@@ -207,6 +223,7 @@ async def apply_debtor_penalty(
             selectinload(Plot.estate),
         )
         .where(Plot.id == plot_id)
+        .with_for_update()
     )
     plot = res.scalars().first()
     if not plot:
@@ -272,13 +289,18 @@ async def apply_debtor_penalty(
 async def create_client(
     client: ClientCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(*CLIENT_MANAGER_PERMS, "marketer")),
 ):
-    existing = await db.execute(select(Client).where(Client.email == client.email))
+    email_norm = str(client.email).strip().lower()
+    existing = await db.execute(select(Client).where(Client.email == email_norm))
     if existing.scalars().first():
         raise HTTPException(status_code=400, detail="Client with this email already exists")
 
-    new_client = Client(**client.model_dump())
+    data = client.model_dump()
+    data["email"] = email_norm
+    if not has_permission(current_user, *CLIENT_MANAGER_PERMS):
+        data["referred_by_id"] = current_user.id
+    new_client = Client(**data)
     db.add(new_client)
     await db.flush()
     await log_audit(db, current_user, "CLIENT_CREATED", "client", new_client.id, {"email": new_client.email})
@@ -314,6 +336,8 @@ async def get_client(
     client = result.scalars().first()
     if not client:
         raise HTTPException(status_code=404, detail="Client not found")
+    if client.referred_by_id != current_user.id and not has_permission(current_user, *CLIENT_MANAGER_PERMS):
+        raise HTTPException(status_code=403, detail="Access denied for this client record.")
     return _serialize_client(client)
 
 
@@ -322,12 +346,14 @@ async def update_client(
     client_id: UUID,
     update: ClientUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(*CLIENT_MANAGER_PERMS, "marketer")),
 ):
     result = await db.execute(select(Client).where(Client.id == client_id))
     client = result.scalars().first()
     if not client:
         raise HTTPException(status_code=404, detail="Client not found")
+    if client.referred_by_id != current_user.id and not has_permission(current_user, *CLIENT_MANAGER_PERMS):
+        raise HTTPException(status_code=403, detail="Access denied for this client record.")
 
     for field, value in update.model_dump(exclude_unset=True).items():
         setattr(client, field, value)
@@ -352,7 +378,7 @@ async def update_client_status(
     client_id: UUID,
     update: ClientStatusUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission("can_manage_clients", "approve_payments", "admin_manager", "director")),
 ):
     result = await db.execute(select(Client).where(Client.id == client_id))
     client = result.scalars().first()
@@ -379,7 +405,7 @@ async def update_client_status(
 async def delete_client(
     client_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission("can_manage_clients", "admin_manager", "director")),
 ):
     result = await db.execute(select(Client).where(Client.id == client_id))
     client = result.scalars().first()
@@ -399,6 +425,11 @@ async def get_client_properties(
     current_user: User = Depends(get_current_user),
 ):
     """Get all plots assigned to a client with full payment & installment schedules."""
+    client_chk = (await db.execute(select(Client).where(Client.id == client_id))).scalars().first()
+    if not client_chk:
+        raise HTTPException(status_code=404, detail="Client not found")
+    if client_chk.referred_by_id != current_user.id and not has_permission(current_user, *CLIENT_MANAGER_PERMS):
+        raise HTTPException(status_code=403, detail="Access denied for this client's properties.")
     res = await db.execute(
         select(Plot)
         .options(
@@ -462,20 +493,37 @@ async def assign_property_to_client(
     client_id: UUID,
     payload: ClientPurchaseCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(
+        require_permission("can_manage_estates", "approve_payments", "payment_authorization", "admin_manager", "director")
+    ),
 ):
-    """Assign an available plot to a client, record initial payment, and create due-date installments."""
-    client_res = await db.execute(select(Client).where(Client.id == client_id))
+    """Atomically assign an available plot to a client, enforce price/discount/approval RBAC, and record installments."""
+    if (payload.discount > 0 or payload.markup > 0) and not has_permission(
+        current_user, "change_plot_price", "approve_payments", "admin_manager", "director"
+    ):
+        raise HTTPException(status_code=403, detail="Insufficient permissions to apply price discounts or markups.")
+
+    if payload.initial_payment > 0 and not has_permission(
+        current_user, "approve_payments", "payment_authorization", "admin_manager", "director"
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Only authorized finance approvers can record an immediate approved initial payment during allocation.",
+        )
+
+    client_res = await db.execute(select(Client).where(Client.id == client_id).with_for_update())
     client = client_res.scalars().first()
     if not client:
         raise HTTPException(status_code=404, detail="Client not found")
 
-    plot_res = await db.execute(select(Plot).where(Plot.id == payload.plot_id))
+    plot_res = await db.execute(select(Plot).where(Plot.id == payload.plot_id).with_for_update())
     plot = plot_res.scalars().first()
     if not plot:
         raise HTTPException(status_code=404, detail="Plot not found")
+    if plot.client_id is not None and plot.client_id != client_id and plot.status != PlotStatus.AVAILABLE:
+        raise HTTPException(status_code=409, detail="Plot is already allocated or reserved for another client.")
     if plot.status == PlotStatus.SOLD and plot.client_id != client_id:
-        raise HTTPException(status_code=400, detail="Plot is already sold to another client")
+        raise HTTPException(status_code=409, detail="Plot is already sold to another client")
 
     plot.client_id = client_id
     plot.discount = payload.discount
@@ -555,6 +603,11 @@ async def list_client_services(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    client_chk = (await db.execute(select(Client).where(Client.id == client_id))).scalars().first()
+    if not client_chk:
+        raise HTTPException(status_code=404, detail="Client not found")
+    if client_chk.referred_by_id != current_user.id and not has_permission(current_user, *CLIENT_MANAGER_PERMS):
+        raise HTTPException(status_code=403, detail="Access denied.")
     res = await db.execute(
         select(ServicePayment)
         .where(ServicePayment.client_id == client_id)
@@ -568,7 +621,9 @@ async def create_client_service(
     client_id: UUID,
     payload: ServicePaymentCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(
+        require_permission("approve_payments", "payment_authorization", "can_manage_payments", "accountant", "admin_manager", "director")
+    ),
 ):
     sp = ServicePayment(client_id=client_id, **payload.model_dump())
     db.add(sp)

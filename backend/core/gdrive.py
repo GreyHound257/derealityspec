@@ -111,12 +111,18 @@ def is_gdrive_write_capable() -> Tuple[bool, Optional[str]]:
     return False, "Google Drive credentials are not configured."
 
 
+def _escape_drive_query(value: str) -> str:
+    return (value or "").replace("\\", "\\\\").replace("'", "\\'")
+
+
 def _get_or_create_subfolder(service, parent_id: str, folder_name: str) -> str:
     cache_key = (parent_id, folder_name)
     if cache_key in _SUBFOLDER_CACHE:
         return _SUBFOLDER_CACHE[cache_key]
+    escaped_name = _escape_drive_query(folder_name)
+    escaped_parent = _escape_drive_query(parent_id)
     query = (
-        f"name = '{folder_name}' and '{parent_id}' in parents "
+        f"name = '{escaped_name}' and '{escaped_parent}' in parents "
         "and mimeType = 'application/vnd.google-apps.folder' and trashed = false"
     )
     res = (
@@ -161,6 +167,7 @@ def upload_bytes_to_drive(
     """Upload raw bytes to the configured Google Drive folder and return Drive file metadata."""
     service = _get_drive_service()
     parent_id = GOOGLE_DRIVE_FOLDER_ID.strip()
+    visibility = "private" if (subfolder or "").strip().lower() == "receipts" else "public"
     if subfolder:
         parent_id = _get_or_create_subfolder(service, parent_id, subfolder)
 
@@ -168,9 +175,13 @@ def upload_bytes_to_drive(
     created = (
         service.files()
         .create(
-            body={"name": filename, "parents": [parent_id]},
+            body={
+                "name": filename,
+                "parents": [parent_id],
+                "appProperties": {"drs_visibility": visibility, "drs_subfolder": (subfolder or "root")[:40]},
+            },
             media_body=media,
-            fields="id, name, mimeType, size, webViewLink, createdTime",
+            fields="id, name, mimeType, size, webViewLink, createdTime, parents, appProperties",
             supportsAllDrives=True,
         )
         .execute()
@@ -218,21 +229,74 @@ def try_upload_bytes_to_drive(
         return None, _format_drive_error("upload", exc)
 
 
-def read_bytes_from_drive(file_id: str) -> Tuple[bytes, str, str]:
-    """Read a file's bytes, mimeType, and filename directly from Google Drive."""
+def _is_within_configured_root(service, meta: Dict[str, Any]) -> bool:
+    """Verify a Drive file lives directly inside GOOGLE_DRIVE_FOLDER_ID or one of its immediate subfolders."""
+    root_id = GOOGLE_DRIVE_FOLDER_ID.strip()
+    if not root_id:
+        return False
+    parents = meta.get("parents") or []
+    if root_id in parents:
+        return True
+    for p in parents:
+        try:
+            p_meta = (
+                service.files()
+                .get(fileId=p, fields="id, parents", supportsAllDrives=True)
+                .execute()
+            )
+            if root_id in (p_meta.get("parents") or []):
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def _is_private_drive_file(service, meta: Dict[str, Any]) -> bool:
+    """Treat receipts subfolder or explicitly tagged private files as private (auth-gated)."""
+    props = meta.get("appProperties") or {}
+    if props.get("drs_visibility") == "private" or (props.get("drs_subfolder") or "").lower() == "receipts":
+        return True
+    name = (meta.get("name") or "").lower()
+    if name.startswith("receipt"):
+        return True
+    for p in meta.get("parents") or []:
+        try:
+            p_meta = (
+                service.files()
+                .get(fileId=p, fields="id, name", supportsAllDrives=True)
+                .execute()
+            )
+            if (p_meta.get("name") or "").strip().lower() == "receipts":
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def read_bytes_from_drive_checked(file_id: str) -> Tuple[bytes, str, str, bool]:
+    """Read bytes, mime_type, filename, and is_private flag after verifying configured Drive folder containment."""
     service = _get_drive_service()
     meta = (
         service.files()
-        .get(fileId=file_id, fields="id, name, mimeType", supportsAllDrives=True)
+        .get(fileId=file_id, fields="id, name, mimeType, parents, appProperties", supportsAllDrives=True)
         .execute()
     )
+    if not _is_within_configured_root(service, meta):
+        raise PermissionError("Requested file is outside the configured storage root.")
+    is_private = _is_private_drive_file(service, meta)
     request = service.files().get_media(fileId=file_id, supportsAllDrives=True)
     buf = io.BytesIO()
     downloader = MediaIoBaseDownload(buf, request)
     done = False
     while not done:
         _, done = downloader.next_chunk()
-    return buf.getvalue(), meta.get("mimeType", "application/octet-stream"), meta.get("name", file_id)
+    return buf.getvalue(), meta.get("mimeType", "application/octet-stream"), meta.get("name", file_id), is_private
+
+
+def read_bytes_from_drive(file_id: str) -> Tuple[bytes, str, str]:
+    """Read a file's bytes, mimeType, and filename directly from the configured Google Drive folder."""
+    data, mime_type, name, _ = read_bytes_from_drive_checked(file_id)
+    return data, mime_type, name
 
 
 def list_drive_files(limit: int = 50) -> List[Dict[str, Any]]:
@@ -282,12 +346,13 @@ def find_drive_file_by_name(filename: str, subfolder: Optional[str] = None) -> O
     service = _get_drive_service()
     parent_id = GOOGLE_DRIVE_FOLDER_ID.strip()
     if subfolder:
-        escaped_sub = subfolder.replace("'", "\\'")
+        escaped_sub = _escape_drive_query(subfolder)
+        escaped_parent = _escape_drive_query(parent_id)
         sub_res = (
             service.files()
             .list(
                 q=(
-                    f"name = '{escaped_sub}' and '{parent_id}' in parents "
+                    f"name = '{escaped_sub}' and '{escaped_parent}' in parents "
                     "and mimeType = 'application/vnd.google-apps.folder' and trashed = false"
                 ),
                 fields="files(id)",
@@ -302,11 +367,12 @@ def find_drive_file_by_name(filename: str, subfolder: Optional[str] = None) -> O
             return None
         parent_id = sub_files[0]["id"]
 
-    escaped_name = filename.replace("'", "\\'")
+    escaped_name = _escape_drive_query(filename)
+    escaped_parent = _escape_drive_query(parent_id)
     res = (
         service.files()
         .list(
-            q=f"name = '{escaped_name}' and '{parent_id}' in parents and trashed = false",
+            q=f"name = '{escaped_name}' and '{escaped_parent}' in parents and trashed = false",
             fields="files(id, name, mimeType, size, webViewLink, createdTime, modifiedTime)",
             pageSize=1,
             supportsAllDrives=True,

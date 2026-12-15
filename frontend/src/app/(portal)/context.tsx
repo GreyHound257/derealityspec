@@ -26,6 +26,8 @@ export interface PortalUser {
   permissions: Record<string, boolean>;
   referral_code?: string | null;
   department?: string | null;
+  session_idle_minutes?: number | null;
+  session_expires_at?: string | null;
 }
 
 interface PortalContextType {

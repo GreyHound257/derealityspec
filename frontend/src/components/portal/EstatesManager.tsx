@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { fmtNgn, downloadCsv } from "@/lib/format";
+import { sanitizeSvgClient } from "@/lib/sanitize";
 import { usePortalContext } from "@/app/(portal)/context";
 
 interface Estate {
@@ -1747,7 +1748,7 @@ export default function EstatesManager() {
                           </p>
                           <div
                             className="w-full h-44 flex items-center justify-center [&>svg]:max-h-44 [&>svg]:w-auto"
-                            dangerouslySetInnerHTML={{ __html: svgPending.previewSvgText }}
+                            dangerouslySetInnerHTML={{ __html: sanitizeSvgClient(svgPending.previewSvgText) }}
                           />
                         </div>
                       )}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { apiFetch } from "@/lib/api";
@@ -26,6 +26,16 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [showPw, setShowPw] = useState(false);
   const router = useRouter();
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const reason = new URLSearchParams(window.location.search).get("reason");
+    if (reason === "idle") {
+      setError("Your portal session was automatically signed out due to inactivity. Please sign in again.");
+    } else if (reason === "expired") {
+      setError("Your session has expired or was revoked. Please sign in again.");
+    }
+  }, []);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -64,7 +74,7 @@ export default function LoginPage() {
       setSuccess(
         res.email_configured
           ? "Reset instructions have been sent to your email. Paste the reset code below."
-          : "Reset request logged. Check your email or backend console for the reset code, then enter it below."
+          : "If your email is registered, a single-use reset code has been generated. Contact an administrator if SMTP email is disabled."
       );
       setMode("reset");
     } catch (err: unknown) {

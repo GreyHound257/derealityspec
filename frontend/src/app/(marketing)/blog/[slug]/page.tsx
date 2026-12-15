@@ -4,6 +4,7 @@ import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { useCms } from "@/components/landing/CmsProvider";
 import { fmtDate } from "@/lib/format";
+import { sanitizeHtmlClient } from "@/lib/sanitize";
 
 export default function BlogArticlePage({
   params,
@@ -59,7 +60,7 @@ export default function BlogArticlePage({
           </div>
           <div
             className="prose prose-sm max-w-none text-charcoal-muted leading-relaxed border-t border-border-faint pt-5"
-            dangerouslySetInnerHTML={{ __html: post.content_html }}
+            dangerouslySetInnerHTML={{ __html: sanitizeHtmlClient(post.content_html) }}
           />
         </article>
       )}

@@ -1,45 +1,52 @@
 import re
-import xml.etree.ElementTree as ET
-from fastapi import APIRouter, Depends, HTTPException, Query, status, UploadFile, File, Form
+import uuid as _uuid
+import defusedxml.ElementTree as ET
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from sqlalchemy import delete, update as sql_update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from sqlalchemy.orm import selectinload, defer
-from core.database import get_db
-from core.security import get_current_user
-from core.config import UPLOAD_DIR
-from core.gdrive import try_upload_bytes_to_drive
-from core.svg_tools import minify_svg, digitize_raster_to_svg
+from sqlalchemy.orm import defer, selectinload
 from core.audit import log_audit
+from core.config import UPLOAD_DIR
+from core.database import get_db
+from core.gdrive import try_upload_bytes_to_drive
+from core.rate_limit import limit_upload
+from core.security import get_current_user, has_permission, require_permission
+from core.svg_tools import digitize_raster_to_svg, minify_svg
+from core.uploads import MAX_IMAGE_BYTES, MAX_SVG_BYTES, generate_server_filename, validate_upload
 from models.all import (
+    AgentPay,
     Estate,
     EstatePrototype,
+    Payment,
+    PaymentStatus,
     Plot,
     PlotInstallment,
     PlotStatus,
-    Payment,
-    PaymentStatus,
     ServicePayment,
-    AgentPay,
     User,
 )
 from schemas.estates import (
-    EstateCreate,
-    EstateUpdate,
-    EstateResponse,
-    PrototypeCreate,
-    PrototypeUpdate,
-    PrototypeResponse,
-    PlotCreate,
-    PlotUpdate,
     BulkPlotsCreate,
+    EstateCreate,
+    EstateResponse,
+    EstateUpdate,
+    PlotCreate,
     PlotResponse,
     PlotStatusUpdate,
+    PlotUpdate,
+    PrototypeCreate,
+    PrototypeResponse,
+    PrototypeUpdate,
 )
 from typing import List
 from uuid import UUID
 
 router = APIRouter()
+
+ESTATE_WRITE_PERM = require_permission("can_manage_estates", "admin_manager", "director")
+PRICE_WRITE_PERMS = ("change_plot_price", "approve_payments", "payment_authorization", "admin_manager", "director")
+FINANCE_ESTATE_READ_PERMS = ("can_manage_estates", "approve_payments", "payment_authorization", "accountant", "admin_manager", "director")
 
 
 def _serialize_estate(estate: Estate) -> EstateResponse:
@@ -148,15 +155,6 @@ async def list_public_estates(db: AsyncSession = Depends(get_db)):
             "available_plots": len(available),
             "starting_price": min_price,
             "size_options": sorted(size_map.values(), key=lambda x: (x["size_sqm"], x["price"])),
-            "available_plot_options": [
-                {
-                    "id": str(p.id),
-                    "plot_number": p.plot_number,
-                    "size_sqm": p.size_sqm,
-                    "total_price": p.total_price,
-                }
-                for p in available[:30]
-            ],
         })
     return items
 
@@ -169,7 +167,10 @@ async def estates_sales_summary(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Estate sales & receivables breakdown (matching the REMS sales summary table)."""
+    """Estate sales & receivables breakdown (row-level buyer/financials restricted to authorized staff)."""
+    can_view_financials = has_permission(current_user, *FINANCE_ESTATE_READ_PERMS)
+    if include_rows and not can_view_financials:
+        raise HTTPException(status_code=403, detail="Insufficient permissions to view estate sales breakdown.")
     load_opts = [
         defer(Estate.svg_master_plan),
         defer(Estate.description),
@@ -243,10 +244,10 @@ async def estates_sales_summary(
             "total_plots": len(e.plots),
             "sold_plots": sold_count,
             "available_plots": available_count,
-            "revenue_fully_paid": revenue_fully_paid,
-            "payables_partly_paid": payables_partly_paid,
-            "recoverables_debts": recoverables_debts,
-            "rows": rows,
+            "revenue_fully_paid": revenue_fully_paid if can_view_financials else 0.0,
+            "payables_partly_paid": payables_partly_paid if can_view_financials else 0.0,
+            "recoverables_debts": recoverables_debts if can_view_financials else 0.0,
+            "rows": rows if can_view_financials else [],
         })
     return summary
 
@@ -268,7 +269,7 @@ async def list_estates(
 async def create_estate(
     estate: EstateCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(ESTATE_WRITE_PERM),
 ):
     new_estate = Estate(**estate.model_dump())
     db.add(new_estate)
@@ -331,7 +332,7 @@ async def update_estate(
     estate_id: UUID,
     update: EstateUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(ESTATE_WRITE_PERM),
 ):
     estate = await _reload_estate(db, estate_id)
     if not estate:
@@ -374,9 +375,9 @@ def _parse_optional_float(val: str | None) -> float | None:
 def _parse_svg_plots(svg_text: str) -> list[dict]:
     """Extract plot shape elements (path, rect, polygon, circle, ellipse with id) and parent block/street from SVG."""
     try:
-        root = ET.fromstring(svg_text)
-    except ET.ParseError as exc:
-        raise HTTPException(status_code=400, detail=f"Invalid SVG XML: {exc}")
+        root = ET.fromstring(svg_text.encode("utf-8"))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid or unsafe SVG XML: {exc}")
 
     parsed: list[dict] = []
     seen_ids: set[str] = set()
@@ -411,19 +412,21 @@ def _parse_svg_plots(svg_text: str) -> list[dict]:
     return parsed
 
 
-@router.post("/{estate_id}/svg/preview")
+@router.post("/{estate_id}/svg/preview", dependencies=[Depends(limit_upload)])
 async def preview_estate_svg(
     estate_id: UUID,
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(ESTATE_WRITE_PERM),
 ):
-    """Inspect an SVG master plan before uploading so the UI can warn before overwriting existing plots."""
+    """Inspect and sanitize an SVG master plan before uploading so the UI can warn before overwriting."""
     estate = await _reload_estate(db, estate_id)
     if not estate:
         raise HTTPException(status_code=404, detail="Estate not found")
 
-    raw = await file.read()
+    raw, _kind, _ext, _mime = await validate_upload(
+        file, allowed_kinds=("svg",), max_bytes=MAX_SVG_BYTES, strip_exif=False
+    )
     svg_text = minify_svg(raw.decode("utf-8", errors="ignore"))
     if "<svg" not in svg_text.lower():
         raise HTTPException(status_code=400, detail="Uploaded file must be a valid SVG")
@@ -449,20 +452,22 @@ async def preview_estate_svg(
     }
 
 
-@router.post("/{estate_id}/svg/digitize")
+@router.post("/{estate_id}/svg/digitize", dependencies=[Depends(limit_upload)])
 async def digitize_estate_blueprint(
     estate_id: UUID,
     file: UploadFile = File(...),
     prefix: str = Form("Plot"),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(ESTATE_WRITE_PERM),
 ):
-    """Computer-vision (OpenCV) conversion of PNG/JPG survey layouts into tagged interactive SVG plots."""
+    """Computer-vision (OpenCV) conversion of PNG/JPG survey layouts into sanitized interactive SVG plots."""
     estate = await _reload_estate(db, estate_id)
     if not estate:
         raise HTTPException(status_code=404, detail="Estate not found")
 
-    raw = await file.read()
+    raw, _kind, _ext, _mime = await validate_upload(
+        file, allowed_kinds=("png", "jpeg", "webp"), max_bytes=MAX_IMAGE_BYTES, strip_exif=False
+    )
     try:
         cv_result = digitize_raster_to_svg(raw, prefix=prefix)
     except ValueError as exc:
@@ -470,7 +475,8 @@ async def digitize_estate_blueprint(
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc))
 
-    detected = _parse_svg_plots(cv_result["svg_text"])
+    clean_svg = minify_svg(cv_result["svg_text"])
+    detected = _parse_svg_plots(clean_svg)
     streets = sorted({p["street_name"] for p in detected if p.get("street_name")})
 
     plot_ids = [p.id for p in estate.plots]
@@ -482,7 +488,7 @@ async def digitize_estate_blueprint(
     return {
         "estate_id": str(estate.id),
         "estate_name": estate.name,
-        "svg_text": cv_result["svg_text"],
+        "svg_text": clean_svg,
         "detected_count": len(detected),
         "streets": streets,
         "sample_plots": detected[:8],
@@ -492,7 +498,7 @@ async def digitize_estate_blueprint(
     }
 
 
-@router.post("/{estate_id}/svg", response_model=EstateResponse)
+@router.post("/{estate_id}/svg", response_model=EstateResponse, dependencies=[Depends(limit_upload)])
 async def upload_estate_svg(
     estate_id: UUID,
     file: UploadFile = File(...),
@@ -501,14 +507,19 @@ async def upload_estate_svg(
     default_rate_per_sqm: float = Form(15000.0),
     default_price: float = Form(0.0),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(ESTATE_WRITE_PERM),
 ):
-    """Upload an SVG master plan for an estate and replace/sync plots parsed from its SVG shapes."""
+    """Upload a sanitized SVG master plan for an estate; refuses destructive overwrite if payments exist."""
+    if default_size_sqm <= 0 or default_rate_per_sqm < 0 or default_price < 0:
+        raise HTTPException(status_code=400, detail="Default size and prices must be non-negative (size > 0).")
+
     estate = await _reload_estate(db, estate_id)
     if not estate:
         raise HTTPException(status_code=404, detail="Estate not found")
 
-    raw = await file.read()
+    raw, _kind, _ext, _mime = await validate_upload(
+        file, allowed_kinds=("svg",), max_bytes=MAX_SVG_BYTES, strip_exif=False
+    )
     svg_text = minify_svg(raw.decode("utf-8", errors="ignore"))
     if "<svg" not in svg_text.lower():
         raise HTTPException(status_code=400, detail="Uploaded file must be a valid SVG")
@@ -521,15 +532,17 @@ async def upload_estate_svg(
             detail=f"Estate already has {existing_count} plot(s). Confirmation required to overwrite existing plots with {len(detected)} SVG plot(s).",
         )
 
-    # Replace existing estate plots with those extracted from the SVG (when shapes exist)
+    # Replace existing estate plots ONLY when no financial payment ledger rows depend on them
     if detected:
         plot_ids = [p.id for p in estate.plots]
         if plot_ids:
             pay_res = await db.execute(select(Payment.id).where(Payment.plot_id.in_(plot_ids)))
             pay_ids = [r[0] for r in pay_res.all()]
             if pay_ids:
-                await db.execute(delete(AgentPay).where(AgentPay.payment_id.in_(pay_ids)))
-                await db.execute(delete(Payment).where(Payment.id.in_(pay_ids)))
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Cannot overwrite estate plots that have existing payment or commission ledger records.",
+                )
             await db.execute(delete(PlotInstallment).where(PlotInstallment.plot_id.in_(plot_ids)))
             await db.execute(sql_update(ServicePayment).where(ServicePayment.plot_id.in_(plot_ids)).values(plot_id=None))
             await db.execute(delete(Plot).where(Plot.estate_id == estate_id))
@@ -549,9 +562,9 @@ async def upload_estate_svg(
                     plot_number=item["plot_number"],
                     svg_id=item["svg_id"],
                     street_name=item["street_name"],
-                    size_sqm=size_sqm,
-                    rate_per_sqm=rate,
-                    total_price=price,
+                    size_sqm=max(1.0, float(size_sqm)),
+                    rate_per_sqm=max(0.0, float(rate)),
+                    total_price=max(0.0, float(price)),
                     status=PlotStatus.AVAILABLE,
                 )
             )
@@ -559,7 +572,7 @@ async def upload_estate_svg(
     estate.svg_master_plan = svg_text
     await db.flush()
     await _sync_estate_land_size(db, estate_id)
-    safe_name = f"{estate.name.replace(' ', '_')}-masterplan.svg"
+    safe_name = generate_server_filename(f"estate-{estate.id.hex[:8]}", ".svg")
     svg_bytes = svg_text.encode("utf-8")
     meta, drive_warning = try_upload_bytes_to_drive(
         svg_bytes,
@@ -588,30 +601,26 @@ async def upload_estate_svg(
     return _serialize_estate(await _reload_estate(db, estate_id))
 
 
-@router.post("/{estate_id}/image", response_model=EstateResponse)
+@router.post("/{estate_id}/image", response_model=EstateResponse, dependencies=[Depends(limit_upload)])
 async def upload_estate_image(
     estate_id: UUID,
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(ESTATE_WRITE_PERM),
 ):
-    """Upload an estate showcase photo to Google Drive (if writable) or local uploads."""
-    import uuid as _uuid
-
+    """Upload a magic-byte validated estate showcase photo to Google Drive or local uploads."""
     estate = await _reload_estate(db, estate_id)
     if not estate:
         raise HTTPException(status_code=404, detail="Estate not found")
 
-    ext = (file.filename or "estate.jpg").split(".")[-1].lower()
-    if ext not in ("png", "jpg", "jpeg", "webp"):
-        raise HTTPException(status_code=400, detail="Unsupported image format. Upload PNG, JPG, or WEBP.")
-
-    raw = await file.read()
-    filename = f"estate-{_uuid.uuid4().hex}.{ext}"
+    raw, _kind, safe_ext, canonical_mime = await validate_upload(
+        file, allowed_kinds=("png", "jpeg", "webp"), max_bytes=MAX_IMAGE_BYTES, strip_exif=True
+    )
+    filename = generate_server_filename("estate", safe_ext)
     meta, _ = try_upload_bytes_to_drive(
         raw,
         filename,
-        file.content_type or f"image/{ext}",
+        canonical_mime,
         subfolder="estates",
     )
     if meta:
@@ -631,7 +640,7 @@ async def upload_estate_image(
 async def delete_estate(
     estate_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(ESTATE_WRITE_PERM),
 ):
     result = await db.execute(select(Estate).where(Estate.id == estate_id))
     estate = result.scalars().first()
@@ -661,7 +670,7 @@ async def create_prototype(
     estate_id: UUID,
     proto: PrototypeCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(ESTATE_WRITE_PERM),
 ):
     res = await db.execute(select(Estate).where(Estate.id == estate_id))
     if not res.scalars().first():
@@ -682,7 +691,7 @@ async def update_prototype(
     proto_id: UUID,
     update: PrototypeUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(ESTATE_WRITE_PERM),
 ):
     res = await db.execute(
         select(EstatePrototype).where(EstatePrototype.id == proto_id, EstatePrototype.estate_id == estate_id)
@@ -712,7 +721,7 @@ async def delete_prototype(
     estate_id: UUID,
     proto_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(ESTATE_WRITE_PERM),
 ):
     res = await db.execute(
         select(EstatePrototype).where(EstatePrototype.id == proto_id, EstatePrototype.estate_id == estate_id)
@@ -746,7 +755,7 @@ async def create_plot(
     estate_id: UUID,
     plot: PlotCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(ESTATE_WRITE_PERM),
 ):
     result = await db.execute(select(Estate).where(Estate.id == estate_id))
     if not result.scalars().first():
@@ -772,7 +781,7 @@ async def bulk_create_plots(
     estate_id: UUID,
     bulk: BulkPlotsCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(ESTATE_WRITE_PERM),
 ):
     """Bulk-generate sequential plots for an estate."""
     result = await db.execute(select(Estate).where(Estate.id == estate_id))
@@ -826,26 +835,36 @@ async def update_plot(
     plot_id: UUID,
     update: PlotUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(
+        require_permission("can_manage_estates", "change_plot_price", "can_revoke_plot", "approve_payments", "admin_manager", "director")
+    ),
 ):
     result = await db.execute(
         select(Plot)
         .options(selectinload(Plot.client), selectinload(Plot.prototype))
         .where(Plot.id == plot_id, Plot.estate_id == estate_id)
+        .with_for_update()
     )
     plot = result.scalars().first()
     if not plot:
         raise HTTPException(status_code=404, detail="Plot not found")
 
     data = update.model_dump(exclude_unset=True)
+    price_fields = {"rate_per_sqm", "total_price", "discount", "interest", "markup"}
+    if any(k in data for k in price_fields) and not has_permission(current_user, *PRICE_WRITE_PERMS):
+        raise HTTPException(status_code=403, detail="Insufficient permissions to modify plot prices, discounts, or interest.")
+
     if "status" in data and data["status"] is not None:
         try:
-            data["status"] = PlotStatus(str(data["status"]).lower())
+            new_status = PlotStatus(str(data["status"]).lower())
         except ValueError:
             raise HTTPException(
                 status_code=400,
                 detail=f"Invalid status '{data['status']}'. Must be one of: available, reserved, pending, sold, revoked",
             )
+        if new_status == PlotStatus.REVOKED and not has_permission(current_user, "can_revoke_plot", "admin_manager", "director"):
+            raise HTTPException(status_code=403, detail="Permission 'can_revoke_plot' is required to revoke a plot.")
+        data["status"] = new_status
 
     for field, value in data.items():
         setattr(plot, field, value)
@@ -873,12 +892,15 @@ async def update_plot_status(
     plot_id: UUID,
     update: PlotStatusUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(
+        require_permission("can_manage_estates", "can_revoke_plot", "approve_payments", "admin_manager", "director")
+    ),
 ):
     result = await db.execute(
         select(Plot)
         .options(selectinload(Plot.client), selectinload(Plot.prototype))
         .where(Plot.id == plot_id, Plot.estate_id == estate_id)
+        .with_for_update()
     )
     plot = result.scalars().first()
     if not plot:
@@ -886,12 +908,17 @@ async def update_plot_status(
 
     old_status = plot.status.value
     try:
-        plot.status = PlotStatus(update.status.lower())
+        new_status = PlotStatus(update.status.lower())
     except ValueError:
         raise HTTPException(
             status_code=400,
             detail=f"Invalid status '{update.status}'. Must be one of: available, reserved, pending, sold, revoked",
         )
+    if new_status == PlotStatus.REVOKED and not has_permission(current_user, "can_revoke_plot", "admin_manager", "director"):
+        raise HTTPException(status_code=403, detail="Permission 'can_revoke_plot' is required to revoke a plot.")
+    if update.client_id is not None and plot.client_id and plot.client_id != update.client_id and plot.status == PlotStatus.SOLD:
+        raise HTTPException(status_code=409, detail="Plot is already sold to another client.")
+    plot.status = new_status
 
     if update.client_id is not None:
         plot.client_id = update.client_id
@@ -919,7 +946,7 @@ async def delete_plot(
     estate_id: UUID,
     plot_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(ESTATE_WRITE_PERM),
 ):
     res = await db.execute(select(Plot).where(Plot.id == plot_id, Plot.estate_id == estate_id))
     plot = res.scalars().first()

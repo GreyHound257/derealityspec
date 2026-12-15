@@ -5,23 +5,38 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, Response, UploadFile, File, Form
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import JSONResponse
-from core.security import get_current_user
-from core.config import GOOGLE_DRIVE_FOLDER_ID, UPLOAD_DIR
+from sqlalchemy.ext.asyncio import AsyncSession
+from core.config import GOOGLE_DRIVE_FOLDER_ID, PRIVATE_UPLOAD_DIR, UPLOAD_DIR
+from core.database import get_db
 from core.gdrive import (
+    find_drive_file_by_name,
     get_gdrive_auth_mode,
     is_gdrive_configured,
     is_gdrive_write_capable,
     list_drive_files,
-    read_bytes_from_drive,
-    try_upload_bytes_to_drive,
-    find_drive_file_by_name,
+    read_bytes_from_drive_checked,
     try_overwrite_drive_file,
+    try_upload_bytes_to_drive,
 )
+from core.rate_limit import limit_upload
+from core.security import get_current_user, has_permission
+from core.uploads import MAX_PDF_BYTES, validate_upload
 from models.all import User
 
 router = APIRouter()
+
+ALLOWED_SUBFOLDERS = {"documents", "estates", "events", "brochures", "cms", "avatars", "receipts"}
+PRIVATE_VIEW_PERMS = (
+    "approve_payments",
+    "payment_authorization",
+    "can_manage_payments",
+    "can_manage_events",
+    "accountant",
+    "admin_manager",
+    "director",
+)
 
 
 def _safe_filename(name: str) -> str:
@@ -29,9 +44,17 @@ def _safe_filename(name: str) -> str:
     return re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", base) or "upload.bin"
 
 
+def _safe_subfolder(subfolder: str) -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9_-]", "", (subfolder or "documents").lower()) or "documents"
+    if cleaned not in ALLOWED_SUBFOLDERS:
+        raise HTTPException(status_code=400, detail="Unsupported target folder.")
+    return cleaned
+
+
 def _local_dir(subfolder: str) -> Path:
-    safe_sub = re.sub(r"[^a-zA-Z0-9_-]", "", subfolder or "documents") or "documents"
-    d = UPLOAD_DIR / safe_sub
+    safe_sub = _safe_subfolder(subfolder)
+    base = PRIVATE_UPLOAD_DIR if safe_sub == "receipts" else UPLOAD_DIR
+    d = base / safe_sub
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -49,7 +72,7 @@ def _suggest_rename(filename: str, existing_names: set[str]) -> str:
 
 def _collect_existing_info(filename: str, subfolder: str) -> dict:
     safe_name = _safe_filename(filename)
-    safe_sub = re.sub(r"[^a-zA-Z0-9_-]", "", subfolder or "documents") or "documents"
+    safe_sub = _safe_subfolder(subfolder)
     local_dir = _local_dir(safe_sub)
     existing_names = {f.name.lower() for f in local_dir.iterdir() if f.is_file()}
 
@@ -87,6 +110,11 @@ def _collect_existing_info(filename: str, subfolder: str) -> dict:
     if local_path.exists() and local_path.is_file():
         stat = local_path.stat()
         mime = mimetypes.guess_type(safe_name)[0] or "application/octet-stream"
+        view_url = (
+            f"/api/v1/payments/receipts/local/{safe_name}"
+            if safe_sub == "receipts"
+            else f"/uploads/{safe_sub}/{safe_name}"
+        )
         return {
             "exists": True,
             "location": "local",
@@ -96,7 +124,7 @@ def _collect_existing_info(filename: str, subfolder: str) -> dict:
                 "size": stat.st_size,
                 "mimeType": mime,
                 "modifiedTime": datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat(),
-                "view_url": f"/uploads/{safe_sub}/{safe_name}",
+                "view_url": view_url,
                 "webViewLink": None,
             },
             "suggested_rename": _suggest_rename(safe_name, existing_names),
@@ -105,27 +133,36 @@ def _collect_existing_info(filename: str, subfolder: str) -> dict:
     return {"exists": False, "location": None, "existing_file": None, "suggested_rename": safe_name}
 
 
-def _list_local_files(limit: int = 50) -> list[dict]:
+def _list_local_files(limit: int = 50, include_private_receipts: bool = False) -> list[dict]:
     items = []
-    if not UPLOAD_DIR.exists():
-        return items
-    for root, _, files in os.walk(UPLOAD_DIR):
-        rel = Path(root).relative_to(UPLOAD_DIR)
-        folder = str(rel).replace("\\", "/") if str(rel) != "." else "root"
-        for fname in files:
-            fpath = Path(root) / fname
-            stat = fpath.stat()
-            url_path = f"/uploads/{folder}/{fname}" if folder != "root" else f"/uploads/{fname}"
-            items.append({
-                "id": f"local:{folder}/{fname}",
-                "name": fname,
-                "mimeType": mimetypes.guess_type(fname)[0] or "application/octet-stream",
-                "size": str(stat.st_size),
-                "folder": folder,
-                "storage": "local",
-                "proxy_url": url_path,
-                "createdTime": datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat(),
-            })
+    roots = [UPLOAD_DIR] + ([PRIVATE_UPLOAD_DIR] if include_private_receipts else [])
+    for base in roots:
+        if not base.exists():
+            continue
+        for root, _, files in os.walk(base):
+            rel = Path(root).relative_to(base)
+            folder = str(rel).replace("\\", "/") if str(rel) != "." else "root"
+            if folder == "receipts" and not include_private_receipts:
+                continue
+            for fname in files:
+                fpath = Path(root) / fname
+                stat = fpath.stat()
+                if folder == "receipts":
+                    url_path = f"/api/v1/payments/receipts/local/{fname}"
+                elif folder != "root":
+                    url_path = f"/uploads/{folder}/{fname}"
+                else:
+                    url_path = f"/uploads/{fname}"
+                items.append({
+                    "id": f"local:{folder}/{fname}",
+                    "name": fname,
+                    "mimeType": mimetypes.guess_type(fname)[0] or "application/octet-stream",
+                    "size": str(stat.st_size),
+                    "folder": folder,
+                    "storage": "local",
+                    "proxy_url": url_path,
+                    "createdTime": datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat(),
+                })
     items.sort(key=lambda x: x["createdTime"], reverse=True)
     return items[:limit]
 
@@ -148,22 +185,24 @@ async def get_storage_status(current_user: User = Depends(get_current_user)):
 
 @router.get("/drive/files")
 async def list_google_drive_files(current_user: User = Depends(get_current_user)):
-    """List files in Google Drive (with storage='google_drive') and local uploads fallback (storage='local')."""
-    local_files = _list_local_files(limit=50)
+    """List files in Google Drive and local uploads (excluding private receipts unless authorized)."""
+    can_view_receipts = has_permission(current_user, *PRIVATE_VIEW_PERMS)
+    local_files = _list_local_files(limit=50, include_private_receipts=can_view_receipts)
     drive_files = []
     drive_error = None
     configured = is_gdrive_configured()
     if configured:
         try:
             raw_drive = await asyncio.to_thread(list_drive_files, 50)
-            drive_files = [
-                {
+            for f in raw_drive:
+                folder = (f.get("folder") or "").lower()
+                if folder == "receipts" and not can_view_receipts:
+                    continue
+                drive_files.append({
                     **f,
                     "storage": "google_drive",
                     "proxy_url": f"/api/v1/storage/drive/{f['id']}",
-                }
-                for f in raw_drive
-            ]
+                })
         except Exception as exc:
             drive_error = str(exc)[:200]
 
@@ -184,26 +223,47 @@ async def check_file_conflict(
     current_user: User = Depends(get_current_user),
 ):
     """Check whether a file with this name already exists in Google Drive or local uploads."""
-    return await asyncio.to_thread(_collect_existing_info, filename, subfolder)
+    safe_sub = _safe_subfolder(subfolder)
+    return await asyncio.to_thread(_collect_existing_info, filename, safe_sub)
 
 
 @router.get("/drive/{file_id}")
-async def read_google_drive_file(file_id: str):
-    """Stream/read a file directly from Google Drive so portal & verification previews work seamlessly."""
+async def read_google_drive_file(
+    file_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Stream Drive files contained in the app root; strictly require auth + permission for private receipts."""
     if not is_gdrive_configured():
         raise HTTPException(status_code=503, detail="Google Drive storage is not configured")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{8,128}", file_id):
+        raise HTTPException(status_code=400, detail="Invalid file identifier.")
+
     try:
-        content, mime_type, filename = await asyncio.to_thread(read_bytes_from_drive, file_id)
-        return Response(
-            content=content,
-            media_type=mime_type,
-            headers={"Content-Disposition": f'inline; filename="{filename}"'},
-        )
-    except Exception as exc:
-        raise HTTPException(status_code=404, detail=f"Could not read file from Google Drive: {exc}")
+        content, mime_type, filename, is_private = await asyncio.to_thread(read_bytes_from_drive_checked, file_id)
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="Access denied.")
+    except Exception:
+        raise HTTPException(status_code=404, detail="File not found.")
+
+    if is_private:
+        user = await get_current_user(request, db)
+        if not has_permission(user, *PRIVATE_VIEW_PERMS):
+            raise HTTPException(status_code=403, detail="Insufficient permissions to view private receipt files.")
+
+    safe_disp_name = _safe_filename(filename)
+    headers = {
+        "Content-Disposition": f'inline; filename="{safe_disp_name}"',
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "no-store" if is_private else "public, max-age=3600",
+    }
+    if mime_type == "image/svg+xml" or safe_disp_name.lower().endswith(".svg"):
+        headers["Content-Security-Policy"] = "sandbox; default-src 'none'; style-src 'unsafe-inline'"
+
+    return Response(content=content, media_type=mime_type, headers=headers)
 
 
-@router.post("/drive/upload")
+@router.post("/drive/upload", dependencies=[Depends(limit_upload)])
 async def upload_to_drive_endpoint(
     file: UploadFile = File(...),
     subfolder: str = Form("documents"),
@@ -211,11 +271,23 @@ async def upload_to_drive_endpoint(
     custom_name: Optional[str] = Form(None),
     current_user: User = Depends(get_current_user),
 ):
-    """Upload a file to Google Drive (or local fallback) with duplicate-file conflict handling."""
-    raw = await file.read()
-    safe_sub = re.sub(r"[^a-zA-Z0-9_-]", "", subfolder or "documents") or "documents"
-    target_name = _safe_filename(custom_name.strip() if custom_name and custom_name.strip() else (file.filename or "upload.bin"))
-    mime_type = file.content_type or mimetypes.guess_type(target_name)[0] or "application/octet-stream"
+    """Upload a validated file (magic-byte + size + EXIF-stripped) to Google Drive or isolated local storage."""
+    if conflict_action not in {"ask", "rename", "overwrite"}:
+        raise HTTPException(status_code=400, detail="Invalid conflict_action.")
+
+    safe_sub = _safe_subfolder(subfolder)
+    clean_bytes, _kind, safe_ext, canonical_mime = await validate_upload(
+        file,
+        allowed_kinds=("png", "jpeg", "gif", "webp", "pdf", "svg"),
+        max_bytes=MAX_PDF_BYTES,
+        strip_exif=True,
+    )
+
+    raw_name = custom_name.strip() if custom_name and custom_name.strip() else (file.filename or f"upload{safe_ext}")
+    target_name = _safe_filename(raw_name)
+    # Normalize extension to match validated magic bytes
+    if Path(target_name).suffix.lower() != safe_ext:
+        target_name = f"{Path(target_name).stem}{safe_ext}"
 
     conflict = await asyncio.to_thread(_collect_existing_info, target_name, safe_sub)
     if conflict["exists"]:
@@ -232,7 +304,7 @@ async def upload_to_drive_endpoint(
 
     if conflict["exists"] and conflict_action == "overwrite" and conflict["location"] == "google_drive":
         meta, drive_warning = await asyncio.to_thread(
-            try_overwrite_drive_file, conflict["existing_file"]["id"], raw, mime_type
+            try_overwrite_drive_file, conflict["existing_file"]["id"], clean_bytes, canonical_mime
         )
         if meta:
             return {
@@ -245,7 +317,7 @@ async def upload_to_drive_endpoint(
             }
     else:
         meta, drive_warning = await asyncio.to_thread(
-            try_upload_bytes_to_drive, raw, target_name, mime_type, safe_sub
+            try_upload_bytes_to_drive, clean_bytes, target_name, canonical_mime, safe_sub
         )
         if meta:
             return {
@@ -258,11 +330,16 @@ async def upload_to_drive_endpoint(
             }
 
     dest = _local_dir(safe_sub) / target_name
-    dest.write_bytes(raw)
+    dest.write_bytes(clean_bytes)
+    url = (
+        f"/api/v1/payments/receipts/local/{target_name}"
+        if safe_sub == "receipts"
+        else f"/uploads/{safe_sub}/{target_name}"
+    )
     return {
-        "storage": "local",
+        "storage": "private_local" if safe_sub == "receipts" else "local",
         "action": conflict_action if conflict["exists"] else "created",
         "filename": target_name,
-        "url": f"/uploads/{safe_sub}/{target_name}",
+        "url": url,
         "warning": drive_warning,
     }

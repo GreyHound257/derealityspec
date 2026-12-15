@@ -1,25 +1,17 @@
 import re
-import xml.etree.ElementTree as ET
+import defusedxml.ElementTree as ET
 from typing import Any, Dict, List
+from core.sanitize import sanitize_svg
 
 
 def minify_svg(svg_text: str) -> str:
-    """Strip editor metadata, comments, and excessive whitespace from SVG markup safely."""
-    cleaned = re.sub(r"<!--[\s\S]*?-->", "", svg_text)
-    cleaned = re.sub(
-        r"<(metadata|sodipodi:namedview|inkscape:[^>\s]+|i:pgf)[\s\S]*?</\1\s*>",
-        "",
-        cleaned,
-        flags=re.IGNORECASE,
-    )
-    cleaned = re.sub(r"\s+(inkscape|sodipodi|xmlns:inkscape|xmlns:sodipodi|xmlns:i)=[\"'][^\"']*[\"']", "", cleaned)
+    """Sanitize and minify SVG markup, stripping scripts/handlers, editor metadata, and extra whitespace."""
+    sanitized = sanitize_svg(svg_text)
+    cleaned = re.sub(r"<!--[\s\S]*?-->", "", sanitized)
     cleaned = re.sub(r">\s+<", "><", cleaned)
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
-    try:
-        ET.fromstring(cleaned)
-        return cleaned
-    except ET.ParseError:
-        return svg_text.strip()
+    ET.fromstring(cleaned.encode("utf-8"))
+    return cleaned
 
 
 def digitize_raster_to_svg(

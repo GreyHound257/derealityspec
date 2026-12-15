@@ -91,7 +91,7 @@ export default function TopBar({ activeView, onMenuToggle }: TopBarProps) {
   useEffect(() => {
     // DashboardHome already fetches /stats/ and populates pendingPaymentsCount.
     if (activeView === "dashboard") return;
-    apiFetch("/stats/")
+    apiFetch("/stats/", { headers: { "X-Passive-Poll": "1" } })
       .then((s) => {
         if (typeof s?.pending_payments === "number") {
           setPendingPaymentsCount(s.pending_payments);
