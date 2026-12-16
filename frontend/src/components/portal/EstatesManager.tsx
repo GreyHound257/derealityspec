@@ -20,6 +20,7 @@ import { apiFetch } from "@/lib/api";
 import { fmtNgn, downloadCsv } from "@/lib/format";
 import { sanitizeSvgClient } from "@/lib/sanitize";
 import { usePortalContext } from "@/app/(portal)/context";
+import SpreadsheetImporter from "./SpreadsheetImporter";
 
 interface Estate {
   id: string;
@@ -36,6 +37,7 @@ interface Estate {
   status?: string;
   is_public: boolean;
   svg_master_plan?: string;
+  commission_tiers_json?: { tier: number; label: string; pct: number }[] | null;
   total_plots: number;
   available_plots: number;
   sold_plots: number;
@@ -107,7 +109,7 @@ export default function EstatesManager() {
   const [estates, setEstates] = useState<Estate[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [tab, setTab] = useState<
-    "details" | "prototypes" | "plots" | "sales-sheet" | "new"
+    "details" | "prototypes" | "plots" | "sales-sheet" | "import" | "new"
   >("details");
 
   const [prototypes, setPrototypes] = useState<Prototype[]>([]);
@@ -174,6 +176,8 @@ export default function EstatesManager() {
     made_for: [] as string[],
     features: [] as string[],
     featureInput: "",
+    commissionMode: "inherit" as "inherit" | "custom",
+    commission_tiers_json: [] as { tier: number; label: string; pct: number }[],
   });
 
   // Edit Prototype state
@@ -468,6 +472,8 @@ export default function EstatesManager() {
       made_for: est.made_for || [],
       features: est.features || [],
       featureInput: "",
+      commissionMode: est.commission_tiers_json != null ? "custom" : "inherit",
+      commission_tiers_json: est.commission_tiers_json || [],
     });
     setEditingEstate(true);
   };
@@ -490,6 +496,8 @@ export default function EstatesManager() {
           is_public: editEst.is_public,
           made_for: editEst.made_for,
           features: editEst.features,
+          commission_tiers_json:
+            editEst.commissionMode === "inherit" ? null : editEst.commission_tiers_json,
         }),
       });
       notify("ok", "Estate details updated");
@@ -636,13 +644,22 @@ export default function EstatesManager() {
             Create estates, configure building/land prototypes, generate plots, and manage master plans
           </p>
         </div>
-        <button
-          onClick={() => setTab("new")}
-          className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium bg-purple-brand hover:bg-purple-deep text-white rounded-lg transition-colors"
-        >
-          <Plus size={15} />
-          New Estate
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setTab("import")}
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium border border-border-light bg-canvas hover:border-purple-brand text-charcoal rounded-lg transition-colors"
+          >
+            <FileSpreadsheet size={15} className="text-purple-brand" />
+            Import Sheet
+          </button>
+          <button
+            onClick={() => setTab("new")}
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium bg-purple-brand hover:bg-purple-deep text-white rounded-lg transition-colors"
+          >
+            <Plus size={15} />
+            New Estate
+          </button>
+        </div>
       </div>
 
       {msg && (
@@ -715,7 +732,15 @@ export default function EstatesManager() {
 
         {/* Right Workspace */}
         <div className="lg:col-span-9 bg-canvas rounded-xl border border-border-light overflow-hidden">
-          {tab === "new" ? (
+          {tab === "import" ? (
+            <div className="p-6">
+              <SpreadsheetImporter
+                estates={estates}
+                defaultEstateId={selectedId}
+                onImported={() => loadEstates(selectedId || undefined)}
+              />
+            </div>
+          ) : tab === "new" ? (
             <form onSubmit={handleCreateEstate} className="p-6 space-y-5">
               <div className="flex items-center justify-between border-b border-border-faint pb-4">
                 <div>
@@ -932,6 +957,11 @@ export default function EstatesManager() {
                       id: "sales-sheet",
                       label: "Sales Sheet",
                       icon: FileSpreadsheet,
+                    },
+                    {
+                      id: "import",
+                      label: "Sheet Migration",
+                      icon: Upload,
                     },
                   ].map((t) => (
                     <button
@@ -1153,6 +1183,114 @@ export default function EstatesManager() {
                         onChange={(e) => setEditEst({ ...editEst, description: e.target.value })}
                         className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
                       />
+                    </div>
+                    <div className="p-4 rounded-xl bg-canvas-subtle border border-border-faint space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="text-xs font-semibold text-charcoal">
+                            Estate Commission Tiers Override
+                          </p>
+                          <p className="text-[11px] text-charcoal-muted">
+                            Use company defaults or define 0, 1, 2, or 3+ tiers specific to this estate.
+                          </p>
+                        </div>
+                        <select
+                          value={editEst.commissionMode}
+                          onChange={(e) =>
+                            setEditEst({
+                              ...editEst,
+                              commissionMode: e.target.value as "inherit" | "custom",
+                            })
+                          }
+                          className="px-2.5 py-1.5 text-xs border border-border-light rounded-lg bg-canvas"
+                        >
+                          <option value="inherit">Inherit Company Default</option>
+                          <option value="custom">Custom Tiers for This Estate</option>
+                        </select>
+                      </div>
+                      {editEst.commissionMode === "custom" && (
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[11px] text-charcoal-muted">
+                              {editEst.commission_tiers_json.length === 0
+                                ? "0% commission on this estate (No tiers)"
+                                : `${editEst.commission_tiers_json.length} tier(s) active`}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditEst({
+                                  ...editEst,
+                                  commission_tiers_json: [
+                                    ...editEst.commission_tiers_json,
+                                    {
+                                      tier: editEst.commission_tiers_json.length + 1,
+                                      label:
+                                        editEst.commission_tiers_json.length === 0
+                                          ? "Realtor"
+                                          : `Upline ${editEst.commission_tiers_json.length}`,
+                                      pct: editEst.commission_tiers_json.length === 0 ? 10 : 3,
+                                    },
+                                  ],
+                                })
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] bg-purple-soft text-purple-brand rounded-md font-medium"
+                            >
+                              <Plus size={11} /> Add Tier
+                            </button>
+                          </div>
+                          {editEst.commission_tiers_json.map((t, i) => (
+                            <div key={i} className="grid grid-cols-12 gap-2 items-center">
+                              <span className="col-span-2 text-[11px] font-mono text-charcoal-muted">
+                                Tier {i + 1}
+                              </span>
+                              <input
+                                value={t.label}
+                                onChange={(e) => {
+                                  const next = [...editEst.commission_tiers_json];
+                                  next[i] = { ...next[i], tier: i + 1, label: e.target.value };
+                                  setEditEst({ ...editEst, commission_tiers_json: next });
+                                }}
+                                className="col-span-6 px-2.5 py-1.5 text-xs border border-border-light rounded"
+                              />
+                              <div className="col-span-3 flex items-center gap-1">
+                                <input
+                                  type="number"
+                                  step="0.1"
+                                  min={0}
+                                  max={100}
+                                  value={t.pct}
+                                  onChange={(e) => {
+                                    const next = [...editEst.commission_tiers_json];
+                                    next[i] = {
+                                      ...next[i],
+                                      tier: i + 1,
+                                      pct: Number(e.target.value) || 0,
+                                    };
+                                    setEditEst({ ...editEst, commission_tiers_json: next });
+                                  }}
+                                  className="w-full px-2 py-1.5 text-xs border border-border-light rounded"
+                                />
+                                <span className="text-xs text-charcoal-muted">%</span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditEst({
+                                    ...editEst,
+                                    commission_tiers_json: editEst.commission_tiers_json
+                                      .filter((_, idx) => idx !== i)
+                                      .map((item, idx) => ({ ...item, tier: idx + 1 })),
+                                  })
+                                }
+                                className="col-span-1 text-charcoal-faint hover:text-red-stat flex justify-center"
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                     <div className="flex items-center gap-3">
                       <button
@@ -1446,11 +1584,17 @@ export default function EstatesManager() {
                                 </button>
                                 <button
                                   onClick={async () => {
-                                    await apiFetch(
-                                      `/estates/${selectedEstate.id}/prototypes/${pr.id}`,
-                                      { method: "DELETE" }
-                                    );
-                                    loadEstateChildren(selectedEstate.id);
+                                    if (!confirm(`Delete prototype "${pr.name}"?`)) return;
+                                    try {
+                                      await apiFetch(
+                                        `/estates/${selectedEstate.id}/prototypes/${pr.id}`,
+                                        { method: "DELETE" }
+                                      );
+                                      notify("ok", `Prototype "${pr.name}" deleted`);
+                                      await loadEstateChildren(selectedEstate.id);
+                                    } catch (err: unknown) {
+                                      notify("err", err instanceof Error ? err.message : "Failed to delete prototype");
+                                    }
                                   }}
                                   className="text-charcoal-faint hover:text-red-stat"
                                   title="Delete prototype"
@@ -2170,11 +2314,17 @@ export default function EstatesManager() {
                               </button>
                               <button
                                 onClick={async () => {
-                                  await apiFetch(
-                                    `/estates/${selectedEstate.id}/plots/${p.id}`,
-                                    { method: "DELETE" }
-                                  );
-                                  loadEstates(selectedEstate.id);
+                                  if (!confirm(`Delete plot "${p.plot_number}"?`)) return;
+                                  try {
+                                    await apiFetch(
+                                      `/estates/${selectedEstate.id}/plots/${p.id}`,
+                                      { method: "DELETE" }
+                                    );
+                                    notify("ok", `Plot "${p.plot_number}" deleted`);
+                                    await loadEstates(selectedEstate.id);
+                                  } catch (err: unknown) {
+                                    notify("err", err instanceof Error ? err.message : "Failed to delete plot");
+                                  }
                                 }}
                                 className="text-charcoal-faint hover:text-red-stat"
                                 title="Delete plot"

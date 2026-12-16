@@ -4,6 +4,8 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from core.audit import log_audit
+from core.branding import clean_hex_color, get_brand_settings
+from core.commissions import normalize_commission_tiers
 from core.database import get_db
 from core.rate_limit import limit_public_submission
 from core.sanitize import sanitize_html, sanitize_safe_url
@@ -28,17 +30,14 @@ async def get_public_cms(db: AsyncSession = Depends(get_db)):
     """Unauthenticated endpoint serving sanitized live CMS settings, published pages, and blog posts."""
     s_res = await db.execute(select(CmsSetting).limit(1))
     settings = s_res.scalars().first()
+    brand = await get_brand_settings(db)
     p_res = await db.execute(select(CmsPage).where(CmsPage.is_published == True).order_by(CmsPage.created_at.asc()))
     pages = p_res.scalars().all()
     post_res = await db.execute(select(CmsPost).where(CmsPost.is_published == True).order_by(CmsPost.created_at.desc()))
     posts = post_res.scalars().all()
     return {
         "settings": {
-            "company_name": settings.company_name if settings else "De Reality Spec Ltd.",
-            "tagline": settings.tagline if settings else "Real Estate | Investment | Property Development",
-            "contact_email": settings.contact_email if settings else "invest@derealityspec.com",
-            "contact_phone": settings.contact_phone if settings else "+234 801 234 5678",
-            "office_address": settings.office_address if settings else "14 Admiralty Way, Lekki Phase 1, Lagos, Nigeria",
+            **brand,
             "hero_title": settings.hero_title if settings else "Secure Your Land Today",
             "hero_subtitle": settings.hero_subtitle if settings else "",
             "about_html": sanitize_html(settings.about_html) if settings else "",
@@ -96,6 +95,41 @@ async def update_cms_settings(
     updates = payload.model_dump(exclude_unset=True)
     if "about_html" in updates and updates["about_html"] is not None:
         updates["about_html"] = sanitize_html(updates["about_html"])
+    for url_field in ("logo_url", "favicon_url", "letterhead_url", "email_banner_url"):
+        if url_field in updates:
+            raw_u = updates[url_field]
+            if raw_u:
+                safe_u = sanitize_safe_url(raw_u, allow_relative=True)
+                if not safe_u:
+                    raise HTTPException(status_code=400, detail=f"Invalid {url_field}.")
+                updates[url_field] = safe_u
+            else:
+                updates[url_field] = None
+    if "primary_color" in updates and updates["primary_color"] is not None:
+        updates["primary_color"] = clean_hex_color(updates["primary_color"], "#003366")
+    if "accent_color" in updates and updates["accent_color"] is not None:
+        updates["accent_color"] = clean_hex_color(updates["accent_color"], "#DC2626")
+    if "sidebar_color" in updates and updates["sidebar_color"] is not None:
+        updates["sidebar_color"] = clean_hex_color(updates["sidebar_color"], "#002244")
+    if "referral_prefix" in updates and updates["referral_prefix"] is not None:
+        import re as _re
+        cleaned_pref = _re.sub(r"[^A-Z0-9]", "", str(updates["referral_prefix"]).upper())[:10]
+        updates["referral_prefix"] = cleaned_pref or "DRS"
+    if "letterhead_mode" in updates and updates["letterhead_mode"] is not None:
+        if updates["letterhead_mode"] not in {"none", "header_banner", "full_page_bg"}:
+            raise HTTPException(status_code=400, detail="letterhead_mode must be none, header_banner, or full_page_bg.")
+    if "letterhead_banner_align" in updates and updates["letterhead_banner_align"] is not None:
+        if updates["letterhead_banner_align"] not in {"left", "center", "right", "full"}:
+            raise HTTPException(status_code=400, detail="letterhead_banner_align must be left, center, right, or full.")
+    if "email_banner_mode" in updates and updates["email_banner_mode"] is not None:
+        if updates["email_banner_mode"] not in {"brand_header", "banner_only", "banner_and_brand"}:
+            raise HTTPException(status_code=400, detail="email_banner_mode must be brand_header, banner_only, or banner_and_brand.")
+    if "letterhead_padding_top_mm" in updates and updates["letterhead_padding_top_mm"] is not None:
+        updates["letterhead_padding_top_mm"] = max(10, min(80, int(updates["letterhead_padding_top_mm"])))
+    if "letterhead_padding_bottom_mm" in updates and updates["letterhead_padding_bottom_mm"] is not None:
+        updates["letterhead_padding_bottom_mm"] = max(10, min(60, int(updates["letterhead_padding_bottom_mm"])))
+    if "default_commission_tiers_json" in updates and updates["default_commission_tiers_json"] is not None:
+        updates["default_commission_tiers_json"] = normalize_commission_tiers(updates["default_commission_tiers_json"])
     for field, value in updates.items():
         setattr(s, field, value)
     await log_audit(db, current_user, "CMS_SETTINGS_UPDATED", "cms", s.id, {})

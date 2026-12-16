@@ -115,29 +115,40 @@ async def get_agent_tree(
     return roots
 
 
+def _serialize_commission(c: AgentPay) -> CommissionResponse:
+    rec_name = c.recipient_name or (
+        c.agent.full_name if c.agent else (c.external_referrer.full_name if c.external_referrer else None)
+    )
+    return CommissionResponse(
+        id=c.id,
+        agent_id=c.agent_id,
+        external_referrer_id=c.external_referrer_id,
+        payment_id=c.payment_id,
+        tier=int(c.tier or 1),
+        tier_label=c.tier_label or (f"Tier {c.tier or 1}" if (c.tier or 1) > 1 else "Realtor"),
+        recipient_name=rec_name,
+        commission_percentage=c.commission_percentage,
+        payout_amount=c.payout_amount,
+        status=c.status,
+        created_at=c.created_at,
+        agent_name=rec_name,
+    )
+
+
 @router.get("/commissions", response_model=List[CommissionResponse])
 async def list_all_commissions(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    stmt = select(AgentPay).options(selectinload(AgentPay.agent)).order_by(AgentPay.created_at.desc())
+    stmt = (
+        select(AgentPay)
+        .options(selectinload(AgentPay.agent), selectinload(AgentPay.external_referrer))
+        .order_by(AgentPay.created_at.desc())
+    )
     if not has_permission(current_user, *FINANCE_OR_LEADERSHIP_PERMS):
         stmt = stmt.where(AgentPay.agent_id == current_user.id)
     result = await db.execute(stmt)
-    commissions = result.scalars().all()
-    return [
-        CommissionResponse(
-            id=c.id,
-            agent_id=c.agent_id,
-            payment_id=c.payment_id,
-            commission_percentage=c.commission_percentage,
-            payout_amount=c.payout_amount,
-            status=c.status,
-            created_at=c.created_at,
-            agent_name=c.agent.full_name if c.agent else None,
-        )
-        for c in commissions
-    ]
+    return [_serialize_commission(c) for c in result.scalars().all()]
 
 
 @router.get("/", response_model=List[AgentResponse])
@@ -163,23 +174,11 @@ async def get_agent_commission(
 
     result = await db.execute(
         select(AgentPay)
-        .options(selectinload(AgentPay.agent))
+        .options(selectinload(AgentPay.agent), selectinload(AgentPay.external_referrer))
         .where(AgentPay.agent_id == agent_id)
         .order_by(AgentPay.created_at.desc())
     )
-    return [
-        CommissionResponse(
-            id=c.id,
-            agent_id=c.agent_id,
-            payment_id=c.payment_id,
-            commission_percentage=c.commission_percentage,
-            payout_amount=c.payout_amount,
-            status=c.status,
-            created_at=c.created_at,
-            agent_name=c.agent.full_name if c.agent else None,
-        )
-        for c in result.scalars().all()
-    ]
+    return [_serialize_commission(c) for c in result.scalars().all()]
 
 
 @router.patch("/commissions/{commission_id}/settle", response_model=CommissionResponse)
@@ -189,7 +188,10 @@ async def settle_commission(
     current_user: User = Depends(require_permission("can_settle_commissions", "approve_payments", "admin_manager", "director")),
 ):
     result = await db.execute(
-        select(AgentPay).options(selectinload(AgentPay.agent)).where(AgentPay.id == commission_id).with_for_update()
+        select(AgentPay)
+        .options(selectinload(AgentPay.agent), selectinload(AgentPay.external_referrer))
+        .where(AgentPay.id == commission_id)
+        .with_for_update()
     )
     commission = result.scalars().first()
     if not commission:
@@ -204,18 +206,12 @@ async def settle_commission(
         "COMMISSION_SETTLED",
         "agent_pay",
         commission.id,
-        {"agent_name": commission.agent.full_name if commission.agent else None, "amount": commission.payout_amount},
+        {
+            "recipient": commission.recipient_name or (commission.agent.full_name if commission.agent else None),
+            "amount": commission.payout_amount,
+        },
     )
     await db.commit()
     await db.refresh(commission)
 
-    return CommissionResponse(
-        id=commission.id,
-        agent_id=commission.agent_id,
-        payment_id=commission.payment_id,
-        commission_percentage=commission.commission_percentage,
-        payout_amount=commission.payout_amount,
-        status=commission.status,
-        created_at=commission.created_at,
-        agent_name=commission.agent.full_name if commission.agent else None,
-    )
+    return _serialize_commission(commission)

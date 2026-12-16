@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
 from core.audit import log_audit
+from core.branding import get_brand_settings, wrap_branded_email_html
 from core.database import get_db
 from core.email_dispatch import dispatch_nodemailer
 from core.rate_limit import limit_public_registration
@@ -125,35 +126,33 @@ def _serialize_registration(r: EventRegistration) -> dict:
     }
 
 
-def _build_event_email_html(ev: EventCampaign, attendee_name: str, pending_payment: bool = False) -> str:
+def _build_event_email_html(ev: EventCampaign, attendee_name: str, brand: dict, pending_payment: bool = False) -> str:
     safe_title = html.escape(ev.title or "")
     safe_attendee = html.escape(attendee_name or "")
     links_html = ""
     if not pending_payment:
         parts = []
         if ev.whatsapp_group_url and (safe_wa := sanitize_safe_url(ev.whatsapp_group_url, allow_relative=False)):
-            parts.append(f"<p><a href='{html.escape(safe_wa)}' style='color:#6b21a8;font-weight:bold;'>Join Event WhatsApp Group</a></p>")
+            parts.append(f"<p><a href='{html.escape(safe_wa)}'><strong>Join Event WhatsApp Group</strong></a></p>")
         if ev.meeting_url and (safe_mt := sanitize_safe_url(ev.meeting_url, allow_relative=False)):
-            parts.append(f"<p><a href='{html.escape(safe_mt)}' style='color:#6b21a8;font-weight:bold;'>Direct Access / Meeting Link</a></p>")
+            parts.append(f"<p><a href='{html.escape(safe_mt)}'><strong>Direct Access / Meeting Link</strong></a></p>")
         if ev.brochure_url and (safe_br := sanitize_safe_url(ev.brochure_url, allow_relative=True)):
-            parts.append(f"<p><a href='{html.escape(safe_br)}' style='color:#6b21a8;'>Download Brochure / Brief</a></p>")
+            parts.append(f"<p><a href='{html.escape(safe_br)}'>Download Brochure / Brief</a></p>")
         if parts:
-            links_html = "<div style='padding:14px;background:#f5f3ff;border-radius:8px;margin:14px 0;'>" + "".join(parts) + "</div>"
+            links_html = "<div>" + "".join(parts) + "</div>"
 
     if pending_payment:
-        return (
-            f"<div style='font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#1f2937;'>"
-            f"<h2 style='color:#6b21a8;'>{safe_title} — Payment Proof Received</h2>"
+        inner = (
+            f"<h2>{safe_title} — Payment Proof Received</h2>"
             f"<p>Hello <strong>{safe_attendee}</strong>,</p>"
             f"<p>We have received your registration and transfer receipt for <strong>{safe_title}</strong>.</p>"
-            f"<p>Our Accounts team is currently verifying your payment. Once confirmed, we will send your access link and seat confirmation immediately.</p>"
-            f"<p style='font-size:12px;color:#6b7280;'>— De Reality Spec Ltd.</p>"
-            f"</div>"
+            f"<p>Our Accounts team is verifying your payment. Once confirmed, we will send your access link and seat confirmation immediately.</p>"
         )
+        return wrap_branded_email_html(brand, inner, badge_label="Receipt Pending Verification")
 
     custom_body = sanitize_html((ev.email_body_html or "").strip())
     if custom_body:
-        body_section = f"<div style='margin:12px 0;'>{custom_body}</div>"
+        body_section = f"<div>{custom_body}</div>"
     else:
         safe_date = html.escape(ev.event_date_label or "")
         body_section = (
@@ -161,15 +160,8 @@ def _build_event_email_html(ev: EventCampaign, attendee_name: str, pending_payme
             + (f"<p><strong>Schedule / Offer Window:</strong> {safe_date}</p>" if safe_date else "")
         )
 
-    return (
-        f"<div style='font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#1f2937;'>"
-        f"<h2 style='color:#6b21a8;'>{safe_title}</h2>"
-        f"<p>Hello <strong>{safe_attendee}</strong>,</p>"
-        f"{body_section}"
-        f"{links_html}"
-        f"<p style='font-size:12px;color:#6b7280;'>— De Reality Spec Ltd.</p>"
-        f"</div>"
-    )
+    inner = f"<h2>{safe_title}</h2><p>Hello <strong>{safe_attendee}</strong>,</p>{body_section}{links_html}"
+    return wrap_branded_email_html(brand, inner, badge_label="Event Confirmation")
 
 
 @router.get("/public")
@@ -288,20 +280,21 @@ async def register_for_public_event(
     await db.flush()
 
     if ev.auto_email_enabled:
+        brand = await get_brand_settings(db)
         pending_flag = ev.is_paid
         subject = (
             f"{ev.title} — Receipt Received (Pending Verification)"
             if pending_flag
             else (ev.email_subject or f"You're Confirmed: {ev.title}")
         )
-        html = _build_event_email_html(ev, reg.full_name, pending_payment=pending_flag)
-        email_status, provider_resp = await dispatch_nodemailer(reg.email, subject, html)
+        html_body = _build_event_email_html(ev, reg.full_name, brand, pending_payment=pending_flag)
+        email_status, provider_resp = await dispatch_nodemailer(reg.email, subject, html_body)
         db.add(
             EmailLog(
                 recipient_email=reg.email,
                 recipient_name=reg.full_name,
                 subject=subject,
-                body_html=html,
+                body_html=html_body,
                 category="event_registration",
                 status=email_status,
                 provider_response=provider_resp,
@@ -466,15 +459,16 @@ async def verify_event_registration(
     email_status = None
     if payload.status == "verified" and payload.send_email and reg.event:
         ev = reg.event
+        brand = await get_brand_settings(db)
         subject = ev.email_subject or f"Payment Confirmed — Access to {ev.title}"
-        html = _build_event_email_html(ev, reg.full_name, pending_payment=False)
-        email_status, provider_resp = await dispatch_nodemailer(reg.email, subject, html)
+        html_body = _build_event_email_html(ev, reg.full_name, brand, pending_payment=False)
+        email_status, provider_resp = await dispatch_nodemailer(reg.email, subject, html_body)
         db.add(
             EmailLog(
                 recipient_email=reg.email,
                 recipient_name=reg.full_name,
                 subject=subject,
-                body_html=html,
+                body_html=html_body,
                 category="event_confirmation",
                 status=email_status,
                 provider_response=provider_resp,
@@ -630,7 +624,8 @@ async def blast_event_registrants(
     if not regs:
         raise HTTPException(status_code=400, detail="No matching registrants to email.")
 
-    safe_blast_html = sanitize_html(payload.body_html)
+    brand = await get_brand_settings(db)
+    safe_blast_html = wrap_branded_email_html(brand, payload.body_html, badge_label=ev.title or "Event Update")
     results = []
     for r in regs:
         st, resp = await dispatch_nodemailer(r.email, payload.subject, safe_blast_html)

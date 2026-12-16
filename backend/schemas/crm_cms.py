@@ -45,6 +45,29 @@ class CmsSettingsUpdate(BaseModel):
     slider_interval_seconds: Optional[int] = None
     management_json: Optional[List[Dict[str, Any]]] = None
     notification_prefs: Optional[Dict[str, Any]] = None
+    logo_url: Optional[str] = None
+    favicon_url: Optional[str] = None
+    primary_color: Optional[str] = None
+    accent_color: Optional[str] = None
+    sidebar_color: Optional[str] = None
+    referral_prefix: Optional[str] = None
+    currency_symbol: Optional[str] = None
+    currency_code: Optional[str] = None
+    bank_name: Optional[str] = None
+    bank_account_name: Optional[str] = None
+    bank_account_number: Optional[str] = None
+    secondary_bank_name: Optional[str] = None
+    secondary_bank_account_name: Optional[str] = None
+    secondary_bank_account_number: Optional[str] = None
+    letterhead_url: Optional[str] = None
+    letterhead_mode: Optional[str] = None
+    letterhead_banner_align: Optional[str] = None
+    letterhead_padding_top_mm: Optional[int] = None
+    letterhead_padding_bottom_mm: Optional[int] = None
+    letterhead_footer_text: Optional[str] = None
+    email_banner_url: Optional[str] = None
+    email_banner_mode: Optional[str] = None
+    default_commission_tiers_json: Optional[List[Dict[str, Any]]] = None
 
 
 class CmsPageCreate(BaseModel):

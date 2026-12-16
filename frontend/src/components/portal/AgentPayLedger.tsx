@@ -7,8 +7,12 @@ import { fmtNgn, fmtDate } from "@/lib/format";
 
 interface CommissionItem {
   id: string;
-  agent_id: string;
+  agent_id?: string | null;
+  external_referrer_id?: string | null;
   agent_name?: string;
+  recipient_name?: string;
+  tier?: number;
+  tier_label?: string;
   payment_id: string;
   commission_percentage: number;
   payout_amount: number;
@@ -162,7 +166,11 @@ export default function AgentPayLedger() {
                   className="border-b border-border-faint last:border-0 hover:bg-canvas-subtle"
                 >
                   <td className="px-5 py-3 font-medium text-charcoal">
-                    {c.agent_name || "Agent"}
+                    <div>{c.recipient_name || c.agent_name || "Agent"}</div>
+                    <div className="text-[11px] text-charcoal-faint">
+                      Tier {c.tier || 1} · {c.tier_label || ((c.tier || 1) > 1 ? `Upline ${(c.tier || 1) - 1}` : "Realtor")}
+                      {c.external_referrer_id ? " (External)" : ""}
+                    </div>
                   </td>
                   <td className="px-5 py-3 text-charcoal-muted">
                     {c.commission_percentage}%

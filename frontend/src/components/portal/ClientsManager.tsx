@@ -64,6 +64,7 @@ interface ClientProperty {
   estate_name: string;
   prototype_name: string;
   plot_number: string;
+  allocation_ref?: string;
   size_sqm: number;
   amount: number;
   discount: number;
@@ -149,12 +150,16 @@ export default function ClientsManager() {
   const [saleForm, setSaleForm] = useState({
     estate_id: "",
     plot_id: "",
+    allocation_ref: "",
     discount: "0",
     interest: "0",
     markup: "0",
     initial_payment: "0",
     payment_method: "Bank Transfer",
     bank_description: "",
+    plan_frequency: "monthly",
+    plan_duration_months: "6",
+    start_date: new Date().toISOString().slice(0, 10),
     due_date: "",
   });
 
@@ -349,14 +354,21 @@ export default function ClientsManager() {
         method: "POST",
         body: JSON.stringify({
           plot_id: saleForm.plot_id,
+          allocation_ref: saleForm.allocation_ref || null,
           discount: Number(saleForm.discount || 0),
           interest: Number(saleForm.interest || 0),
           markup: Number(saleForm.markup || 0),
           initial_payment: initial,
           payment_method: saleForm.payment_method,
           bank_description: saleForm.bank_description || null,
+          plan_frequency: saleForm.plan_frequency,
+          plan_duration_months:
+            saleForm.plan_frequency !== "custom" && saleForm.plan_frequency !== "outright"
+              ? Number(saleForm.plan_duration_months || 6)
+              : null,
+          start_date: saleForm.start_date || null,
           installments:
-            remaining > 0 && saleForm.due_date
+            saleForm.plan_frequency === "custom" && remaining > 0 && saleForm.due_date
               ? [
                   {
                     due_date: saleForm.due_date,
@@ -371,12 +383,16 @@ export default function ClientsManager() {
       setSaleForm({
         estate_id: "",
         plot_id: "",
+        allocation_ref: "",
         discount: "0",
         interest: "0",
         markup: "0",
         initial_payment: "0",
         payment_method: "Bank Transfer",
         bank_description: "",
+        plan_frequency: "monthly",
+        plan_duration_months: "6",
+        start_date: new Date().toISOString().slice(0, 10),
         due_date: "",
       });
       setTab("properties");
@@ -946,12 +962,17 @@ export default function ClientsManager() {
                     </button>
                     <button
                       onClick={async () => {
-                        if (!confirm("Delete this client?")) return;
-                        await apiFetch(`/clients/${selectedClient.id}`, {
-                          method: "DELETE",
-                        });
-                        setSelectedId(null);
-                        loadClients();
+                        if (!confirm(`Delete client "${selectedClient.full_name}"?`)) return;
+                        try {
+                          await apiFetch(`/clients/${selectedClient.id}`, {
+                            method: "DELETE",
+                          });
+                          notify("ok", "Client deleted");
+                          setSelectedId(null);
+                          await loadClients();
+                        } catch (err: unknown) {
+                          notify("err", err instanceof Error ? err.message : "Failed to delete client");
+                        }
                       }}
                       className="inline-flex items-center gap-1.5 text-xs text-red-stat hover:underline"
                     >
@@ -1094,17 +1115,89 @@ export default function ClientsManager() {
                     </div>
                     <div>
                       <label className="block text-xs font-medium text-charcoal mb-1">
-                        Next Balance Due Date (if installment)
+                        Reg. No / Allocation Ref (Optional)
                       </label>
                       <input
-                        type="date"
-                        value={saleForm.due_date}
+                        placeholder="e.g. DRSL/ABJ/014"
+                        value={saleForm.allocation_ref}
                         onChange={(e) =>
-                          setSaleForm({ ...saleForm, due_date: e.target.value })
+                          setSaleForm({ ...saleForm, allocation_ref: e.target.value })
                         }
                         className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
                       />
                     </div>
+                    <div>
+                      <label className="block text-xs font-medium text-charcoal mb-1">
+                        Payment Plan Frequency
+                      </label>
+                      <select
+                        value={saleForm.plan_frequency}
+                        onChange={(e) =>
+                          setSaleForm({ ...saleForm, plan_frequency: e.target.value })
+                        }
+                        className="w-full px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+                      >
+                        <option value="monthly">Monthly Installments</option>
+                        <option value="weekly">Weekly Installments</option>
+                        <option value="biweekly">Bi-Weekly Installments</option>
+                        <option value="bimonthly">Bi-Monthly (Every 2 Months)</option>
+                        <option value="quarterly">Quarterly</option>
+                        <option value="yearly">Yearly</option>
+                        <option value="outright">Outright (Full Payment)</option>
+                        <option value="custom">Custom Single Due Date</option>
+                      </select>
+                    </div>
+                    {saleForm.plan_frequency !== "outright" &&
+                      saleForm.plan_frequency !== "custom" && (
+                        <>
+                          <div>
+                            <label className="block text-xs font-medium text-charcoal mb-1">
+                              Plan Duration (Months)
+                            </label>
+                            <input
+                              type="number"
+                              min={1}
+                              max={240}
+                              value={saleForm.plan_duration_months}
+                              onChange={(e) =>
+                                setSaleForm({
+                                  ...saleForm,
+                                  plan_duration_months: e.target.value,
+                                })
+                              }
+                              className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-medium text-charcoal mb-1">
+                              Schedule Start Date
+                            </label>
+                            <input
+                              type="date"
+                              value={saleForm.start_date}
+                              onChange={(e) =>
+                                setSaleForm({ ...saleForm, start_date: e.target.value })
+                              }
+                              className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
+                            />
+                          </div>
+                        </>
+                      )}
+                    {saleForm.plan_frequency === "custom" && (
+                      <div>
+                        <label className="block text-xs font-medium text-charcoal mb-1">
+                          Next Balance Due Date (if installment)
+                        </label>
+                        <input
+                          type="date"
+                          value={saleForm.due_date}
+                          onChange={(e) =>
+                            setSaleForm({ ...saleForm, due_date: e.target.value })
+                          }
+                          className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
+                        />
+                      </div>
+                    )}
                   </div>
                   <button
                     type="submit"
@@ -1132,6 +1225,11 @@ export default function ClientsManager() {
                           <div>
                             <p className="text-sm font-semibold text-charcoal">
                               {prop.estate_name} — Plot {prop.plot_number}
+                              {prop.allocation_ref && (
+                                <span className="ml-2 text-xs font-mono px-2 py-0.5 rounded bg-purple-soft text-purple-brand">
+                                  Ref: {prop.allocation_ref}
+                                </span>
+                              )}
                             </p>
                             <p className="text-xs text-charcoal-muted">
                               {prop.prototype_name || `${prop.size_sqm} SQM`}

@@ -13,9 +13,9 @@ export default function Footer() {
           <div>
             <div className="flex items-center gap-2 mb-4">
               <img
-                src="/images/logo-mark.png"
-                alt="DRS"
-                className="w-7 h-7 object-contain"
+                src={settings.logo_url || "/images/logo-mark.png"}
+                alt={settings.company_name}
+                className="w-7 h-7 object-contain rounded"
               />
               <span className="font-display text-base text-charcoal">
                 {settings.company_name}

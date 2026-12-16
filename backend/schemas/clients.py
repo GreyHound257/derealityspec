@@ -77,6 +77,7 @@ class InstallmentInput(BaseModel):
 
 class ClientPurchaseCreate(BaseModel):
     plot_id: UUID
+    allocation_ref: Optional[str] = Field(default=None, max_length=100)
     discount: float = Field(default=0.0, ge=0.0, le=100_000_000_000)
     interest: float = Field(default=0.0, ge=0.0, le=100_000_000_000)
     markup: float = Field(default=0.0, ge=0.0, le=100_000_000_000)
@@ -84,6 +85,10 @@ class ClientPurchaseCreate(BaseModel):
     payment_method: str = Field(default="Bank Transfer", max_length=64)
     bank_description: Optional[str] = Field(default=None, max_length=500)
     payment_date: Optional[str] = Field(default=None, max_length=32)
+    plan_frequency: str = Field(default="custom", max_length=32)
+    plan_duration_months: Optional[int] = Field(default=None, ge=1, le=240)
+    start_date: Optional[str] = Field(default=None, max_length=32)
+    end_date: Optional[str] = Field(default=None, max_length=32)
     installments: List[InstallmentInput] = []
 
 

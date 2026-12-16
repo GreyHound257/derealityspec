@@ -3,10 +3,12 @@ import uuid as _uuid
 import defusedxml.ElementTree as ET
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from sqlalchemy import delete, update as sql_update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import defer, selectinload
 from core.audit import log_audit
+from core.commissions import normalize_commission_tiers
 from core.config import UPLOAD_DIR
 from core.database import get_db
 from core.gdrive import try_upload_bytes_to_drive
@@ -14,10 +16,13 @@ from core.rate_limit import limit_upload
 from core.security import get_current_user, has_permission, require_permission
 from core.svg_tools import digitize_raster_to_svg, minify_svg
 from core.uploads import MAX_IMAGE_BYTES, MAX_SVG_BYTES, generate_server_filename, validate_upload
+from core.ws_hub import plot_ws_manager
 from models.all import (
     AgentPay,
+    Client,
     Estate,
     EstatePrototype,
+    EventCampaign,
     Payment,
     PaymentStatus,
     Plot,
@@ -71,6 +76,7 @@ def _serialize_estate(estate: Estate) -> EstateResponse:
         svg_master_plan=estate.svg_master_plan,
         is_public=estate.is_public,
         status=estate.status,
+        commission_tiers_json=estate.commission_tiers_json,
         created_at=estate.created_at,
         total_plots=len(plots),
         available_plots=sum(1 for p in plots if p.status == PlotStatus.AVAILABLE),
@@ -84,6 +90,7 @@ def _serialize_plot(plot: Plot) -> PlotResponse:
         estate_id=plot.estate_id,
         prototype_id=plot.prototype_id,
         plot_number=plot.plot_number,
+        allocation_ref=plot.allocation_ref,
         street_name=plot.street_name,
         svg_id=plot.svg_id,
         size_sqm=plot.size_sqm,
@@ -115,7 +122,7 @@ async def list_public_estates(db: AsyncSession = Depends(get_db)):
     for e in estates:
         plots = e.plots or []
         available = [p for p in plots if p.status == PlotStatus.AVAILABLE]
-        min_price = min((p.total_price for p in plots), default=0)
+        min_price = min((p.total_price for p in plots if (p.total_price or 0) > 0), default=0)
         computed_land_size = (
             round(sum((p.size_sqm or 0.0) for p in plots), 2)
             if plots
@@ -271,11 +278,15 @@ async def create_estate(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(ESTATE_WRITE_PERM),
 ):
-    new_estate = Estate(**estate.model_dump())
+    payload_data = estate.model_dump()
+    if payload_data.get("commission_tiers_json") is not None:
+        payload_data["commission_tiers_json"] = normalize_commission_tiers(payload_data["commission_tiers_json"])
+    new_estate = Estate(**payload_data)
     db.add(new_estate)
     await db.flush()
     await log_audit(db, current_user, "ESTATE_CREATED", "estate", new_estate.id, {"name": new_estate.name})
     await db.commit()
+    await plot_ws_manager.broadcast_plot_update(estate_id=str(new_estate.id), event="estate_created")
 
     res = await db.execute(
         select(Estate).options(selectinload(Estate.plots)).where(Estate.id == new_estate.id)
@@ -341,6 +352,8 @@ async def update_estate(
     for field, value in update.model_dump(exclude_unset=True).items():
         if field in ("total_land_size_sqm", "size_unit") and estate.plots:
             continue
+        if field == "commission_tiers_json":
+            value = normalize_commission_tiers(value) if value is not None else None
         setattr(estate, field, value)
 
     if estate.plots:
@@ -349,6 +362,7 @@ async def update_estate(
 
     await log_audit(db, current_user, "ESTATE_UPDATED", "estate", estate.id, {"name": estate.name})
     await db.commit()
+    await plot_ws_manager.broadcast_plot_update(estate_id=str(estate_id), event="estate_svg_updated")
     db.expire_all()
     return _serialize_estate(await _reload_estate(db, estate_id))
 
@@ -597,6 +611,7 @@ async def upload_estate_svg(
         },
     )
     await db.commit()
+    await plot_ws_manager.broadcast_plot_update(estate_id=str(estate_id), event="estate_svg_updated")
     db.expire_all()
     return _serialize_estate(await _reload_estate(db, estate_id))
 
@@ -632,6 +647,7 @@ async def upload_estate_image(
 
     await log_audit(db, current_user, "ESTATE_IMAGE_UPLOADED", "estate", estate.id, {"url": estate.image_url})
     await db.commit()
+    await plot_ws_manager.broadcast_plot_update(estate_id=str(estate_id), event="estate_svg_updated")
     db.expire_all()
     return _serialize_estate(await _reload_estate(db, estate_id))
 
@@ -646,9 +662,36 @@ async def delete_estate(
     estate = result.scalars().first()
     if not estate:
         raise HTTPException(status_code=404, detail="Estate not found")
+
+    plot_ids = [r[0] for r in (await db.execute(select(Plot.id).where(Plot.estate_id == estate_id))).all()]
+    if plot_ids:
+        has_plot_payments = (await db.execute(select(Payment.id).where(Payment.plot_id.in_(plot_ids)).limit(1))).scalar()
+        if has_plot_payments:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Cannot delete estate because payments exist on its plots. Mark it Inactive instead.",
+            )
+    has_service_payments = (
+        await db.execute(select(ServicePayment.id).where(ServicePayment.estate_id == estate_id).limit(1))
+    ).scalar()
+    if has_service_payments:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot delete estate because recorded service fee payments reference it. Mark it Inactive instead.",
+        )
+
+    await db.execute(sql_update(Client).where(Client.estate_id == estate_id).values(estate_id=None))
+    await db.execute(sql_update(EventCampaign).where(EventCampaign.estate_id == estate_id).values(estate_id=None))
     await log_audit(db, current_user, "ESTATE_DELETED", "estate", estate.id, {"name": estate.name})
     await db.delete(estate)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Estate cannot be deleted because linked client or financial records still reference it.",
+        ) from exc
 
 
 # ─── Prototypes ───────────────────────────────────────────────────────────────
@@ -729,8 +772,25 @@ async def delete_prototype(
     proto = res.scalars().first()
     if not proto:
         raise HTTPException(status_code=404, detail="Prototype not found")
+
+    await db.execute(sql_update(Plot).where(Plot.prototype_id == proto_id).values(prototype_id=None))
+    await log_audit(
+        db,
+        current_user,
+        "PROTOTYPE_DELETED",
+        "prototype",
+        proto.id,
+        {"name": proto.name, "estate_id": str(estate_id)},
+    )
     await db.delete(proto)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Prototype cannot be deleted because linked records reference it.",
+        ) from exc
 
 
 # ─── Plots ────────────────────────────────────────────────────────────────────
@@ -769,6 +829,7 @@ async def create_plot(
     await _sync_estate_land_size(db, estate_id)
     await log_audit(db, current_user, "PLOT_CREATED", "plot", new_plot.id, {"plot_number": new_plot.plot_number})
     await db.commit()
+    await plot_ws_manager.broadcast_plot_update(estate_id=str(estate_id), plot_id=str(new_plot.id), status=new_plot.status.value)
 
     res = await db.execute(
         select(Plot).options(selectinload(Plot.client), selectinload(Plot.prototype)).where(Plot.id == new_plot.id)
@@ -819,6 +880,7 @@ async def bulk_create_plots(
         {"prefix": bulk.prefix, "count": bulk.count},
     )
     await db.commit()
+    await plot_ws_manager.broadcast_plot_update(estate_id=str(estate_id), event="plots_bulk_created")
 
     res = await db.execute(
         select(Plot)
@@ -883,6 +945,7 @@ async def update_plot(
         {"plot_number": plot.plot_number, "fields": list(data.keys())},
     )
     await db.commit()
+    await plot_ws_manager.broadcast_plot_update(estate_id=str(estate_id), plot_id=str(plot.id), status=plot.status.value)
     return _serialize_plot(await _reload_plot(db, plot_id))
 
 
@@ -934,6 +997,7 @@ async def update_plot_status(
         {"plot_number": plot.plot_number, "from": old_status, "to": plot.status.value},
     )
     await db.commit()
+    await plot_ws_manager.broadcast_plot_update(estate_id=str(estate_id), plot_id=str(plot.id), status=plot.status.value)
 
     res = await db.execute(
         select(Plot).options(selectinload(Plot.client), selectinload(Plot.prototype)).where(Plot.id == plot_id)
@@ -952,8 +1016,26 @@ async def delete_plot(
     plot = res.scalars().first()
     if not plot:
         raise HTTPException(status_code=404, detail="Plot not found")
+
+    has_payments = (await db.execute(select(Payment.id).where(Payment.plot_id == plot_id).limit(1))).scalar()
+    has_services = (
+        await db.execute(select(ServicePayment.id).where(ServicePayment.plot_id == plot_id).limit(1))
+    ).scalar()
+    if has_payments or has_services:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot delete plot because payment or service fee records reference it.",
+        )
+
     await log_audit(db, current_user, "PLOT_DELETED", "plot", plot.id, {"plot_number": plot.plot_number})
     await db.delete(plot)
     await db.flush()
     await _sync_estate_land_size(db, estate_id)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Plot cannot be deleted because linked records reference it.",
+        ) from exc

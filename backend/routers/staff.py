@@ -1,4 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, status, Query
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
@@ -75,19 +77,26 @@ async def create_staff(
 
     assert_can_manage_account(current_user, new_role=target_role)
 
-    existing = await db.execute(select(User).where(User.email == staff.email))
+    email_norm = str(staff.email).strip().lower()
+    existing = await db.execute(select(User).where(func.lower(User.email) == email_norm))
     if existing.scalars().first():
         raise HTTPException(status_code=400, detail="Email already registered")
 
+    clean_ref = (staff.referral_code or "").strip().upper() or None
+    if clean_ref:
+        ref_dup = (await db.execute(select(User.id).where(func.upper(User.referral_code) == clean_ref))).scalar()
+        if ref_dup:
+            raise HTTPException(status_code=400, detail=f"Referral code '{clean_ref}' is already assigned to another staff member.")
+
     new_user = User(
-        full_name=staff.full_name,
-        email=staff.email,
+        full_name=staff.full_name.strip(),
+        email=email_norm,
         hashed_password=get_password_hash(staff.password),
         phone=staff.phone,
         address=staff.address,
         department=staff.department,
         role_id=staff.role_id,
-        referral_code=staff.referral_code,
+        referral_code=clean_ref,
         referred_by_id=staff.referred_by_id,
         identities=staff.identities or ["Staff"],
         dob=staff.dob,
@@ -98,7 +107,11 @@ async def create_staff(
     db.add(new_user)
     await db.flush()
     await log_audit(db, current_user, "STAFF_CREATED", "user", new_user.id, {"full_name": new_user.full_name})
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="Email or referral code already exists.") from exc
 
     result = await db.execute(
         select(User).options(selectinload(User.role)).where(User.id == new_user.id)
@@ -421,6 +434,27 @@ async def update_staff_member(
         is_deactivate=(updates.get("is_active") is False),
     )
 
+    if "email" in updates and updates["email"] is not None:
+        email_norm = str(updates["email"]).strip().lower()
+        dup_email = (
+            await db.execute(select(User.id).where(func.lower(User.email) == email_norm, User.id != user_id))
+        ).scalar()
+        if dup_email:
+            raise HTTPException(status_code=400, detail="Another account already uses this email.")
+        updates["email"] = email_norm
+
+    if "referral_code" in updates:
+        clean_ref = (updates["referral_code"] or "").strip().upper() or None
+        if clean_ref:
+            dup_ref = (
+                await db.execute(
+                    select(User.id).where(func.upper(User.referral_code) == clean_ref, User.id != user_id)
+                )
+            ).scalar()
+            if dup_ref:
+                raise HTTPException(status_code=400, detail=f"Referral code '{clean_ref}' is already in use.")
+        updates["referral_code"] = clean_ref
+
     for field, value in updates.items():
         setattr(user, field, value)
 
@@ -428,7 +462,11 @@ async def update_staff_member(
         await revoke_all_user_sessions(db, user.id)
 
     await log_audit(db, current_user, "STAFF_UPDATED", "user", user.id, {"full_name": user.full_name})
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="Email or referral code already exists.") from exc
 
     result = await db.execute(
         select(User).options(selectinload(User.role)).where(User.id == user_id)

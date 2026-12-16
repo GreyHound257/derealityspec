@@ -27,7 +27,7 @@ from models.all import User
 
 router = APIRouter()
 
-ALLOWED_SUBFOLDERS = {"documents", "estates", "events", "brochures", "cms", "avatars", "receipts"}
+ALLOWED_SUBFOLDERS = {"documents", "estates", "events", "brochures", "cms", "avatars", "receipts", "letterheads", "branding"}
 PRIVATE_VIEW_PERMS = (
     "approve_payments",
     "payment_authorization",

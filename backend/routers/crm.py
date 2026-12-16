@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
 from core.audit import log_audit
+from core.branding import get_brand_settings, wrap_branded_email_html
 from core.config import NODEMAILER_API_KEY, NODEMAILER_API_URL
 from core.database import get_db
 from core.sanitize import sanitize_html
@@ -83,7 +84,13 @@ async def send_email_via_nodemailer(
         raise HTTPException(status_code=400, detail="Custom nodemailer_url overrides are not permitted.")
 
     target_url = (NODEMAILER_API_URL or "").strip()
-    safe_body = sanitize_html(payload.body_html)
+    brand = await get_brand_settings(db)
+    badge = {
+        "debtor": "Payment Balance Reminder",
+        "birthday": "Birthday Greetings",
+        "manual": "Official Communication",
+    }.get((payload.category or "").lower(), "Official Communication")
+    safe_body = wrap_branded_email_html(brand, payload.body_html, badge_label=badge)
     logs_created = []
 
     for recipient in payload.recipients:
@@ -241,6 +248,8 @@ async def run_debtor_warnings(
     )
     plots = plots_res.scalars().all()
     target_url = (NODEMAILER_API_URL or "").strip()
+    brand = await get_brand_settings(db)
+    curr = brand.get("currency_symbol") or "₦"
 
     sent_count = 0
     queued_count = 0
@@ -274,18 +283,18 @@ async def run_debtor_warnings(
 
         body_text = html.escape(
             tpl.replace("{{client_name}}", p.client.full_name)
-            .replace("{{balance}}", f"₦{balance:,.2f}")
-            .replace("{{monthly_due}}", f"₦{next_inst.amount_due:,.2f}")
+            .replace("{{balance}}", f"{curr}{balance:,.2f}")
+            .replace("{{monthly_due}}", f"{curr}{next_inst.amount_due:,.2f}")
             .replace("{{plot_number}}", p.plot_number)
             .replace("{{estate_name}}", estate_name)
             .replace("{{due_date}}", next_inst.due_date)
         )
-        body_html = (
+        inner_html = (
             f"<p>{body_text}</p>"
-            f"<p><strong>Installment Due:</strong> ₦{next_inst.amount_due:,.2f} · "
-            f"<strong>Total Balance:</strong> ₦{balance:,.2f}</p>"
-            f"<p>Regards,<br/>De Reality Spec Ltd.</p>"
+            f"<p><strong>Installment Due:</strong> {curr}{next_inst.amount_due:,.2f} &middot; "
+            f"<strong>Total Balance:</strong> {curr}{balance:,.2f}</p>"
         )
+        body_html = wrap_branded_email_html(brand, inner_html, badge_label=status_tag)
 
         dispatch_status, provider_resp = await _dispatch_nodemailer(
             target_url, p.client.email, subject, body_html

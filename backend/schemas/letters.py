@@ -45,3 +45,4 @@ class LetterGenerateRequest(BaseModel):
     estate_name: str
     amount: Optional[float] = None
     date: Optional[str] = None
+    reg_no: Optional[str] = None

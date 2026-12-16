@@ -21,8 +21,12 @@ class CommissionResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    agent_id: UUID
+    agent_id: Optional[UUID] = None
+    external_referrer_id: Optional[UUID] = None
     payment_id: UUID
+    tier: int = 1
+    tier_label: Optional[str] = None
+    recipient_name: Optional[str] = None
     commission_percentage: float
     payout_amount: float
     status: str

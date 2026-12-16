@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
 from core.audit import log_audit
+from core.branding import get_brand_settings, render_letter_with_stationery
 from core.database import get_db
 from core.sanitize import sanitize_html
 from core.security import require_permission
@@ -168,23 +169,37 @@ async def generate_letter(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permission(*LETTER_READ_PERMS)),
 ):
-    """Render a legal letter with HTML-escaped variable interpolation and strict allowlist sanitization."""
+    """Render a legal letter with HTML-escaped variable interpolation, sanitization, and active letterhead stationery."""
     result = await db.execute(select(LetterTemplate).where(LetterTemplate.id == template_id))
     template = result.scalars().first()
     if not template:
         raise HTTPException(status_code=404, detail="Template not found")
 
+    brand = await get_brand_settings(db)
+    curr = brand.get("currency_symbol") or "₦"
     date_str = request.date or date_type.today().strftime("%d %B %Y")
-    amount_str = f"₦{request.amount:,.2f}" if request.amount is not None else ""
+    amount_str = f"{curr}{request.amount:,.2f}" if request.amount is not None else ""
 
     rendered = sanitize_html(template.body_html)
     rendered = rendered.replace("{{client_name}}", html.escape(request.client_name))
     rendered = rendered.replace("{{plot_number}}", html.escape(request.plot_number))
     rendered = rendered.replace("{{estate_name}}", html.escape(request.estate_name))
+    rendered = rendered.replace("{{reg_no}}", html.escape(request.reg_no or "—"))
+    rendered = rendered.replace("{{company_name}}", html.escape(brand.get("company_name") or ""))
     rendered = rendered.replace("{{date}}", html.escape(date_str))
     rendered = rendered.replace("{{amount}}", html.escape(amount_str))
-    if template.terms_html:
-        safe_terms = html.escape(template.terms_html).replace("\n", "<br/>")
-        rendered += f'<div class="mt-6 pt-4 border-t text-xs text-gray-600"><strong>Terms & Conditions:</strong><br/>{safe_terms}</div>'
+    safe_inner = sanitize_html(rendered)
+    full_stationery = render_letter_with_stationery(
+        brand,
+        safe_inner,
+        terms_text=template.terms_html,
+        reg_no=request.reg_no,
+        date_str=date_str,
+    )
 
-    return {"rendered_html": sanitize_html(rendered), "template_name": template.name}
+    return {
+        "rendered_html": full_stationery,
+        "template_name": template.name,
+        "letterhead_url": brand.get("letterhead_url"),
+        "letterhead_mode": brand.get("letterhead_mode"),
+    }

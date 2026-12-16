@@ -4,15 +4,16 @@ from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 from urllib.parse import urlparse
 from uuid import UUID
-import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, EmailStr, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
 from core.audit import log_audit
-from core.config import NODEMAILER_API_KEY, NODEMAILER_API_URL
+from core.branding import get_brand_settings, wrap_branded_email_html
+from core.config import NODEMAILER_API_URL
 from core.database import get_db
+from core.email_dispatch import dispatch_nodemailer
 from core.rate_limit import limit_login, limit_password_reset, limit_public_registration
 from core.referrals import resolve_referral_code
 from core.sanitize import sanitize_safe_url
@@ -224,47 +225,19 @@ async def forgot_password(payload: ForgotPasswordRequest, db: AsyncSession = Dep
     db.add(token_row)
     await db.flush()
 
-    subject = "De Reality Spec REMS — Password Reset"
+    brand = await get_brand_settings(db)
+    company_name = brand.get("company_name") or "REMS Portal"
+    subject = f"{company_name} REMS — Password Reset"
     safe_name = html.escape(user.full_name)
-    body_html = (
-        f"<p>Hello {safe_name},</p>"
+    inner_html = (
+        f"<p>Hello <strong>{safe_name}</strong>,</p>"
         f"<p>Use this single-use 30-minute reset code in the REMS Portal login page to set a new password:</p>"
-        f"<p style='font-family:monospace;padding:10px;background:#f3f4f6;border-radius:6px;'>{raw_token}</p>"
+        f"<p><code>{raw_token}</code></p>"
         f"<p>If you did not request this reset, please contact an administrator immediately.</p>"
     )
+    body_html = wrap_branded_email_html(brand, inner_html, badge_label="Password Reset")
 
-    dispatch_status = "queued"
-    provider_resp = "NODEMAILER_API_URL not configured"
-    if NODEMAILER_API_URL and NODEMAILER_API_KEY:
-        try:
-            headers = {
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {NODEMAILER_API_KEY}",
-            }
-            async with httpx.AsyncClient(timeout=12.0) as client:
-                r = await client.post(
-                    NODEMAILER_API_URL,
-                    json={"to": user.email, "subject": subject, "html": body_html},
-                    headers=headers,
-                )
-                dispatch_status = "sent" if r.status_code < 300 else "failed"
-                provider_resp = f"HTTP {r.status_code}"
-        except Exception as exc:
-            dispatch_status = "failed"
-            provider_resp = str(exc)[:200]
-    elif NODEMAILER_API_URL:
-        try:
-            async with httpx.AsyncClient(timeout=12.0) as client:
-                r = await client.post(
-                    NODEMAILER_API_URL,
-                    json={"to": user.email, "subject": subject, "html": body_html},
-                    headers={"Content-Type": "application/json"},
-                )
-                dispatch_status = "sent" if r.status_code < 300 else "failed"
-                provider_resp = f"HTTP {r.status_code}"
-        except Exception as exc:
-            dispatch_status = "failed"
-            provider_resp = str(exc)[:200]
+    dispatch_status, provider_resp = await dispatch_nodemailer(user.email, subject, body_html)
 
     db.add(
         EmailLog(

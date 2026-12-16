@@ -10,6 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
 from core.audit import log_audit
+from core.branding import get_brand_settings
+from core.commissions import create_commissions_for_payment
 from core.config import PRIVATE_UPLOAD_DIR, UPLOAD_DIR
 from core.database import get_db
 from core.gdrive import try_upload_bytes_to_drive
@@ -17,6 +19,7 @@ from core.rate_limit import limit_upload
 from core.sanitize import sanitize_safe_url
 from core.security import get_current_user, has_permission, require_permission
 from core.uploads import MAX_IMAGE_BYTES, generate_server_filename, safe_resolve_under, validate_upload
+from core.ws_hub import plot_ws_manager
 from models.all import (
     AgentPay,
     Client,
@@ -184,7 +187,10 @@ async def create_payment(
     plot = None
     if payment.plot_id:
         plot_res = await db.execute(
-            select(Plot).options(selectinload(Plot.payments)).where(Plot.id == payment.plot_id).with_for_update()
+            select(Plot)
+            .options(selectinload(Plot.payments), selectinload(Plot.estate))
+            .where(Plot.id == payment.plot_id)
+            .with_for_update()
         )
         plot = plot_res.scalars().first()
         if not plot:
@@ -214,7 +220,12 @@ async def create_payment(
     if payment.auto_approve:
         if plot:
             net_price = max(0.0, plot.total_price - plot.discount + plot.interest + plot.markup)
-            total_paid = sum(x.amount for x in plot.payments if x.status == PaymentStatus.APPROVED) + payment.amount
+            approved_sum = sum(x.amount for x in plot.payments if x.status == PaymentStatus.APPROVED)
+            total_paid = (
+                approved_sum
+                if any(x.id == new_payment.id and x.status == PaymentStatus.APPROVED for x in plot.payments)
+                else (approved_sum + payment.amount)
+            )
             plot.status = PlotStatus.SOLD if total_paid >= net_price and net_price > 0 else PlotStatus.RESERVED
 
         if payment.client_id:
@@ -222,16 +233,14 @@ async def create_payment(
             c = c_res.scalars().first()
             if c:
                 c.status = ClientStatus.VERIFIED
-                if c.referred_by_id:
-                    db.add(
-                        AgentPay(
-                            agent_id=c.referred_by_id,
-                            payment_id=new_payment.id,
-                            commission_percentage=10.0,
-                            payout_amount=round(payment.amount * 0.10, 2),
-                            status="unpaid",
-                        )
-                    )
+                brand = await get_brand_settings(db)
+                await create_commissions_for_payment(
+                    db,
+                    payment=new_payment,
+                    client=c,
+                    estate=plot.estate if plot else None,
+                    brand_settings=brand,
+                )
     else:
         if plot and plot.status == PlotStatus.AVAILABLE:
             plot.status = PlotStatus.PENDING
@@ -245,6 +254,8 @@ async def create_payment(
         {"amount": payment.amount, "plot_number": plot.plot_number if plot else "Pending Allocation", "auto_approve": payment.auto_approve},
     )
     await db.commit()
+    if plot:
+        await plot_ws_manager.broadcast_plot_update(estate_id=str(plot.estate_id), plot_id=str(plot.id), status=plot.status.value)
 
     res = await db.execute(
         select(Payment)
@@ -308,26 +319,15 @@ async def approve_payment(
 
     if p.payment_client:
         p.payment_client.status = ClientStatus.VERIFIED
-        if p.payment_client.referred_by_id:
-            existing_comm = (
-                await db.execute(
-                    select(AgentPay.id).where(
-                        AgentPay.payment_id == p.id,
-                        AgentPay.agent_id == p.payment_client.referred_by_id,
-                    )
-                )
-            ).scalar()
-            if not existing_comm:
-                pct = approve.commission_percentage if approve.commission_percentage is not None else 10.0
-                db.add(
-                    AgentPay(
-                        agent_id=p.payment_client.referred_by_id,
-                        payment_id=p.id,
-                        commission_percentage=pct,
-                        payout_amount=round(p.amount * (pct / 100.0), 2),
-                        status="unpaid",
-                    )
-                )
+        brand = await get_brand_settings(db)
+        await create_commissions_for_payment(
+            db,
+            payment=p,
+            client=p.payment_client,
+            estate=plot.estate if plot else None,
+            brand_settings=brand,
+            override_tier1_pct=approve.commission_percentage,
+        )
 
     await log_audit(
         db,
@@ -346,6 +346,8 @@ async def approve_payment(
     except IntegrityError as exc:
         await db.rollback()
         raise HTTPException(status_code=409, detail="Duplicate commission or conflicting payment approval.") from exc
+    if plot:
+        await plot_ws_manager.broadcast_plot_update(estate_id=str(plot.estate_id), plot_id=str(plot.id), status=plot.status.value)
 
     res = await db.execute(
         select(Payment)
@@ -395,6 +397,8 @@ async def reject_payment(
 
     await log_audit(db, current_user, "PAYMENT_REJECTED", "payment", p.id, {"amount": p.amount})
     await db.commit()
+    if p.plot_id:
+        await plot_ws_manager.broadcast_plot_update(plot_id=str(p.plot_id), status="rejected")
     res = await db.execute(
         select(Payment)
         .options(

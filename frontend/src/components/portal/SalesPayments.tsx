@@ -200,7 +200,7 @@ export default function SalesPayments() {
       return;
     }
     try {
-      await apiFetch("/crm/email/send", {
+      const resp = await apiFetch("/crm/email/send", {
         method: "POST",
         body: JSON.stringify({
           recipients: [d.client_email],
@@ -213,7 +213,12 @@ export default function SalesPayments() {
           category: "debtor",
         }),
       });
-      notify("ok", `Reminder email logged/dispatched to ${d.client_email}`);
+      const first = Array.isArray(resp?.results) ? resp.results[0] : null;
+      if (first?.status === "failed") {
+        notify("err", `Reminder failed: ${first.detail || "Check Email Logs"}`);
+      } else {
+        notify("ok", `Reminder email ${first?.status === "sent" ? "sent" : "logged"} to ${d.client_email}`);
+      }
     } catch (e: unknown) {
       notify("err", e instanceof Error ? e.message : "Failed to send reminder");
     }

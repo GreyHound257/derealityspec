@@ -27,9 +27,9 @@ export default function Header() {
           {/* Logo */}
           <Link href="/" className="flex items-center gap-3">
             <img
-              src="/images/logo-mark.png"
-              alt="DRS"
-              className="w-8 h-8 object-contain"
+              src={settings.logo_url || "/images/logo-mark.png"}
+              alt={settings.company_name}
+              className="w-8 h-8 object-contain rounded"
             />
             <div className="leading-none">
               <span className="font-display text-lg tracking-tight text-charcoal">

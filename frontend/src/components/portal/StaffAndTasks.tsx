@@ -1529,11 +1529,15 @@ export default function StaffAndTasks({
                         <select
                           value={t.status}
                           onChange={async (e) => {
-                            await apiFetch(`/tasks/${t.id}`, {
-                              method: "PATCH",
-                              body: JSON.stringify({ status: e.target.value }),
-                            });
-                            loadAll();
+                            try {
+                              await apiFetch(`/tasks/${t.id}`, {
+                                method: "PATCH",
+                                body: JSON.stringify({ status: e.target.value }),
+                              });
+                              await loadAll();
+                            } catch (err: unknown) {
+                              notify("err", err instanceof Error ? err.message : "Failed to update task status");
+                            }
                           }}
                           className="px-2 py-1 text-xs border border-border-light rounded bg-canvas"
                         >

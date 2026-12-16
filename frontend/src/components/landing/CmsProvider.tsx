@@ -17,6 +17,23 @@ export interface PublicCmsSettings {
   sliders_json: { title: string; subtitle?: string; image_url: string }[];
   slider_interval_seconds: number;
   management_json: { name: string; role: string; bio?: string; image_url?: string }[];
+  logo_url?: string | null;
+  favicon_url?: string | null;
+  primary_color?: string;
+  accent_color?: string;
+  sidebar_color?: string;
+  referral_prefix?: string;
+  currency_symbol?: string;
+  currency_code?: string;
+  bank_name?: string | null;
+  bank_account_name?: string | null;
+  bank_account_number?: string | null;
+  secondary_bank_name?: string | null;
+  secondary_bank_account_name?: string | null;
+  secondary_bank_account_number?: string | null;
+  letterhead_banner_align?: "left" | "center" | "right" | "full";
+  email_banner_url?: string | null;
+  email_banner_mode?: "brand_header" | "banner_only" | "banner_and_brand";
 }
 
 export interface PublicCmsPost {
@@ -81,6 +98,20 @@ const DEFAULT_SETTINGS: PublicCmsSettings = {
   sliders_json: [],
   slider_interval_seconds: 6,
   management_json: [],
+  logo_url: null,
+  favicon_url: null,
+  primary_color: "#003366",
+  accent_color: "#DC2626",
+  sidebar_color: "#002244",
+  referral_prefix: "DRS",
+  currency_symbol: "₦",
+  currency_code: "NGN",
+  bank_name: "Zenith Bank Plc",
+  bank_account_name: "De Reality Spec Ltd.",
+  bank_account_number: "1017506001",
+  secondary_bank_name: null,
+  secondary_bank_account_name: null,
+  secondary_bank_account_number: null,
 };
 
 const CmsContext = createContext<CmsContextValue>({
@@ -148,6 +179,27 @@ export function CmsProvider({
       setLoaded(true);
     });
   }, [hasServerData]);
+
+  // Apply white-label brand primary color dynamically in light mode when customized
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const hex = settings.primary_color;
+    if (!hex || !/^#[0-9a-fA-F]{6}$/.test(hex)) return;
+    const r = parseInt(hex.slice(1, 3), 16);
+    const g = parseInt(hex.slice(3, 5), 16);
+    const b = parseInt(hex.slice(5, 7), 16);
+    const root = document.documentElement;
+    if (!root.classList.contains("dark")) {
+      root.style.setProperty("--drs-purple-brand", `${r} ${g} ${b}`);
+      root.style.setProperty(
+        "--drs-purple-deep",
+        `${Math.max(0, r - 18)} ${Math.max(0, g - 18)} ${Math.max(0, b - 18)}`
+      );
+    } else {
+      root.style.removeProperty("--drs-purple-brand");
+      root.style.removeProperty("--drs-purple-deep");
+    }
+  }, [settings.primary_color]);
 
   return (
     <CmsContext.Provider value={{ settings, pages, posts, estates, loaded }}>

@@ -6,6 +6,7 @@ from sqlalchemy.future import select
 from core.audit import log_audit
 from core.database import get_db
 from core.security import get_current_user, has_permission, require_permission
+from core.ws_hub import plot_ws_manager
 from models import Plot, PlotStatus, User
 from schemas.plots import PlotResponse, PlotUpdateStatus
 
@@ -53,5 +54,6 @@ async def update_plot_status(
         {"plot_number": plot.plot_number, "from": old_status, "to": status_update.status.value},
     )
     await db.commit()
+    await plot_ws_manager.broadcast_plot_update(estate_id=str(plot.estate_id), plot_id=str(plot.id), status=plot.status.value)
     await db.refresh(plot)
     return plot

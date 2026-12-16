@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { fmtNgn } from "@/lib/format";
+import { useCms } from "@/components/landing/CmsProvider";
 import { getReferralCookie, setReferralCookie } from "@/components/landing/ReferralTracker";
 import {
   lookupReferralCode,
@@ -45,6 +46,7 @@ interface ProofReceiptDraft {
 }
 
 export default function PublicRegisterPage() {
+  const { settings } = useCms();
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [estates, setEstates] = useState<PublicEstate[]>([]);
   const [loadingEstates, setLoadingEstates] = useState(true);
@@ -301,7 +303,7 @@ export default function PublicRegisterPage() {
                     onChange={(e) =>
                       setForm({ ...form, referral_code: e.target.value.toUpperCase() })
                     }
-                    placeholder="e.g. DRS-MKT-01 or DRS-REF-XXXX"
+                    placeholder={`e.g. ${settings.referral_prefix || "DRS"}-MKT-01 or ${settings.referral_prefix || "DRS"}-REF-XXXX`}
                     className="w-full px-3.5 py-2.5 text-sm border border-border-light rounded-lg font-mono"
                   />
                   {referralMatch.found && (
@@ -492,10 +494,17 @@ export default function PublicRegisterPage() {
                       <Building2 size={13} /> Corporate Bank Transfer Account
                     </p>
                     <p className="text-charcoal">
-                      <strong>Bank:</strong> Zenith Bank Plc ·{" "}
-                      <strong>Account Name:</strong> De Reality Spec Ltd. ·{" "}
-                      <strong>Account No:</strong> 1017506001
+                      <strong>Bank:</strong> {settings.bank_name || "Zenith Bank Plc"} ·{" "}
+                      <strong>Account Name:</strong> {settings.bank_account_name || settings.company_name} ·{" "}
+                      <strong>Account No:</strong> {settings.bank_account_number || "1017506001"}
                     </p>
+                    {settings.secondary_bank_name && settings.secondary_bank_account_number && (
+                      <p className="text-charcoal">
+                        <strong>Alt Bank:</strong> {settings.secondary_bank_name} ·{" "}
+                        <strong>Account Name:</strong> {settings.secondary_bank_account_name || settings.company_name} ·{" "}
+                        <strong>Account No:</strong> {settings.secondary_bank_account_number}
+                      </p>
+                    )}
                     {selectedSizeOpt && (
                       <p className="text-charcoal-muted">
                         Selected Package Price: {fmtNgn(selectedSizeOpt.price)} (Full or installment deposit accepted)

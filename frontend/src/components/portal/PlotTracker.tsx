@@ -16,6 +16,7 @@ import {
 import { apiFetch } from "@/lib/api";
 import { fmtNgn } from "@/lib/format";
 import { sanitizeSvgClient } from "@/lib/sanitize";
+import { usePlotLiveSync } from "@/lib/usePlotLiveSync";
 import { usePortalContext } from "@/app/(portal)/context";
 
 type PlotStatus = "available" | "reserved" | "pending" | "sold" | "revoked";
@@ -190,6 +191,14 @@ export default function PlotTracker() {
       .finally(() => setLoadingPlots(false));
   }, [activeEstateId]);
 
+  const liveSynced = usePlotLiveSync((evt) => {
+    if (!activeEstateId) return;
+    if (evt.estate_id && evt.estate_id !== activeEstateId) return;
+    apiFetch(`/estates/${activeEstateId}/plots`)
+      .then((data: PlotItem[]) => setPlots(data || []))
+      .catch(() => {});
+  });
+
   const activeEstate = estates.find((e) => e.id === activeEstateId) || null;
   const hasPlotsLoaded = plots.length > 0;
 
@@ -351,9 +360,26 @@ export default function PlotTracker() {
       {/* Header & Estate Selector */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-semibold text-charcoal">
-            Visual Plot Tracker
-          </h2>
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-xl font-semibold text-charcoal">
+              Visual Plot Tracker
+            </h2>
+            <span
+              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium ${
+                liveSynced
+                  ? "bg-green-stat/10 text-green-stat"
+                  : "bg-canvas-subtle text-charcoal-faint border border-border-light"
+              }`}
+              title={liveSynced ? "WebSocket live sync active" : "Manual refresh / fallback"}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  liveSynced ? "bg-green-stat animate-pulse" : "bg-charcoal-faint"
+                }`}
+              />
+              {liveSynced ? "Live Sync" : "Synced"}
+            </span>
+          </div>
           <p className="text-sm text-charcoal-muted">
             Interactive estate parcel inventory — gated inside REMS Portal
           </p>

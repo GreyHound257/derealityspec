@@ -3,18 +3,25 @@ from typing import List, Literal, Optional
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
+from sqlalchemy import update as sql_update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
 from core.audit import log_audit
+from core.branding import get_brand_settings
+from core.commissions import create_commissions_for_payment
 from core.database import get_db
+from core.payment_plans import generate_installment_schedule
 from core.security import get_current_user, has_permission, require_permission
+from core.ws_hub import plot_ws_manager
 from models.all import (
     AgentPay,
     AuditLog,
     Client,
     ClientStatus,
     CrmSetting,
+    Estate,
     Payment,
     PaymentStatus,
     Plot,
@@ -355,11 +362,25 @@ async def update_client(
     if client.referred_by_id != current_user.id and not has_permission(current_user, *CLIENT_MANAGER_PERMS):
         raise HTTPException(status_code=403, detail="Access denied for this client record.")
 
-    for field, value in update.model_dump(exclude_unset=True).items():
+    updates = update.model_dump(exclude_unset=True)
+    if "email" in updates and updates["email"] is not None:
+        email_norm = str(updates["email"]).strip().lower()
+        dup = (
+            await db.execute(select(Client.id).where(Client.email == email_norm, Client.id != client_id))
+        ).scalar()
+        if dup:
+            raise HTTPException(status_code=400, detail="Another client with this email already exists")
+        updates["email"] = email_norm
+
+    for field, value in updates.items():
         setattr(client, field, value)
 
     await log_audit(db, current_user, "CLIENT_UPDATED", "client", client.id, {"full_name": client.full_name})
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="Client update conflicts with existing records.") from exc
 
     res = await db.execute(
         select(Client)
@@ -411,9 +432,31 @@ async def delete_client(
     client = result.scalars().first()
     if not client:
         raise HTTPException(status_code=404, detail="Client not found")
+
+    has_payments = (
+        await db.execute(select(Payment.id).where(Payment.client_id == client_id).limit(1))
+    ).scalar()
+    if has_payments:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot delete client because payment ledger records reference this profile.",
+        )
+
+    await db.execute(
+        sql_update(Plot)
+        .where(Plot.client_id == client_id)
+        .values(client_id=None, status=PlotStatus.AVAILABLE)
+    )
     await log_audit(db, current_user, "CLIENT_DELETED", "client", client.id, {"email": client.email})
     await db.delete(client)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Client cannot be deleted because linked property or ledger records reference it.",
+        ) from exc
 
 
 # ─── Client Properties & Sale Assignment ──────────────────────────────────────
@@ -453,6 +496,7 @@ async def get_client_properties(
             "prototype_name": p.prototype.name if p.prototype else "",
             "prototype_nickname": p.prototype.nickname if p.prototype else "",
             "plot_number": p.plot_number,
+            "allocation_ref": p.allocation_ref,
             "size_sqm": p.size_sqm,
             "amount": p.total_price,
             "discount": p.discount,
@@ -516,7 +560,9 @@ async def assign_property_to_client(
     if not client:
         raise HTTPException(status_code=404, detail="Client not found")
 
-    plot_res = await db.execute(select(Plot).where(Plot.id == payload.plot_id).with_for_update())
+    plot_res = await db.execute(
+        select(Plot).options(selectinload(Plot.estate)).where(Plot.id == payload.plot_id).with_for_update()
+    )
     plot = plot_res.scalars().first()
     if not plot:
         raise HTTPException(status_code=404, detail="Plot not found")
@@ -526,6 +572,8 @@ async def assign_property_to_client(
         raise HTTPException(status_code=409, detail="Plot is already sold to another client")
 
     plot.client_id = client_id
+    if payload.allocation_ref and payload.allocation_ref.strip():
+        plot.allocation_ref = payload.allocation_ref.strip()
     plot.discount = payload.discount
     plot.interest = payload.interest
     plot.markup = payload.markup
@@ -554,29 +602,48 @@ async def assign_property_to_client(
         db.add(payment)
         await db.flush()
 
-        # Log agent commission if client was referred
-        if client.referred_by_id:
+        brand = await get_brand_settings(db)
+        await create_commissions_for_payment(
+            db,
+            payment=payment,
+            client=client,
+            estate=plot.estate,
+            brand_settings=brand,
+        )
+
+    remaining_bal = max(0.0, net_amount - payload.initial_payment)
+    if payload.installments:
+        for inst in payload.installments:
             db.add(
-                AgentPay(
-                    agent_id=client.referred_by_id,
-                    payment_id=payment.id,
-                    commission_percentage=10.0,
-                    payout_amount=round(payload.initial_payment * 0.10, 2),
-                    status="unpaid",
+                PlotInstallment(
+                    plot_id=plot.id,
+                    client_id=client_id,
+                    due_date=inst.due_date,
+                    percentage=inst.percentage,
+                    amount_due=inst.amount_due,
+                    is_paid=False,
                 )
             )
-
-    for inst in payload.installments:
-        db.add(
-            PlotInstallment(
-                plot_id=plot.id,
-                client_id=client_id,
-                due_date=inst.due_date,
-                percentage=inst.percentage,
-                amount_due=inst.amount_due,
-                is_paid=False,
-            )
+    elif remaining_bal > 0 and (payload.plan_frequency or "custom").lower() not in {"custom", "outright"}:
+        schedule = generate_installment_schedule(
+            net_total=net_amount,
+            remaining_balance=remaining_bal,
+            frequency=payload.plan_frequency,
+            start_date_str=payload.start_date or payload.payment_date,
+            duration_months=payload.plan_duration_months,
+            end_date_str=payload.end_date,
         )
+        for item in schedule:
+            db.add(
+                PlotInstallment(
+                    plot_id=plot.id,
+                    client_id=client_id,
+                    due_date=item["due_date"],
+                    percentage=item["percentage"],
+                    amount_due=item["amount_due"],
+                    is_paid=False,
+                )
+            )
 
     await log_audit(
         db,
@@ -589,9 +656,11 @@ async def assign_property_to_client(
             "client_name": client.full_name,
             "initial_payment": payload.initial_payment,
             "net_amount": net_amount,
+            "plan_frequency": payload.plan_frequency,
         },
     )
     await db.commit()
+    await plot_ws_manager.broadcast_plot_update(estate_id=str(plot.estate_id), plot_id=str(plot.id), status=plot.status.value)
     return {"message": "Property assigned successfully", "plot_id": str(plot.id)}
 
 
@@ -625,6 +694,9 @@ async def create_client_service(
         require_permission("approve_payments", "payment_authorization", "can_manage_payments", "accountant", "admin_manager", "director")
     ),
 ):
+    client_chk = (await db.execute(select(Client.id).where(Client.id == client_id))).scalar()
+    if not client_chk:
+        raise HTTPException(status_code=404, detail="Client not found")
     sp = ServicePayment(client_id=client_id, **payload.model_dump())
     db.add(sp)
     await db.flush()

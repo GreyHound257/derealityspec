@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
+import { usePlotLiveSync } from "@/lib/usePlotLiveSync";
 
 type PlotStatus = "available" | "reserved" | "pending" | "sold";
 
@@ -31,13 +32,17 @@ export default function MapPage() {
     }
   };
 
+  const liveSynced = usePlotLiveSync(() => {
+    fetchPlots();
+  });
+
   useEffect(() => {
     fetchPlots();
 
-    // Fallback polling for status updates (since WebSockets are deferred)
-    const interval = setInterval(fetchPlots, 10000);
+    // Fallback polling when serverless proxy does not keep WebSockets open
+    const interval = setInterval(fetchPlots, liveSynced ? 30000 : 10000);
     return () => clearInterval(interval);
-  }, []);
+  }, [liveSynced]);
 
   const getFillColor = (svgId: string) => {
     const plot = plots.find((p) => p.svg_id === svgId);

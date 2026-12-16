@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { fmtDateTime } from "@/lib/format";
-import { sanitizeHtmlClient } from "@/lib/sanitize";
+import RichTextEditor from "@/components/portal/RichTextEditor";
 
 interface Client {
   id: string;
@@ -81,7 +81,9 @@ export default function CRMAndLetters() {
   const [filterEstateId, setFilterEstateId] = useState("");
   const [selectedEmails, setSelectedEmails] = useState<string[]>([]);
   const [customEmails, setCustomEmails] = useState("");
-  const [nodemailerUrl, setNodemailerUrl] = useState("");
+  const [recipientSearch, setRecipientSearch] = useState("");
+  const [candidateVisibleCount, setCandidateVisibleCount] = useState(10);
+  const [toVisibleCount, setToVisibleCount] = useState(6);
   const [emailSubject, setEmailSubject] = useState("");
   const [emailBody, setEmailBody] = useState("");
 
@@ -115,6 +117,7 @@ export default function CRMAndLetters() {
     estate_name: "",
     amount: "",
     date: new Date().toISOString().slice(0, 10),
+    reg_no: "",
   });
   const [renderedHtml, setRenderedHtml] = useState("");
   const [newTpl, setNewTpl] = useState({
@@ -190,17 +193,61 @@ export default function CRMAndLetters() {
     return [];
   })();
 
-  const handleSendEmail = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const recipients =
+  const filteredCandidates = candidateRecipients.filter((r) => {
+    const q = recipientSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      r.name.toLowerCase().includes(q) || r.email.toLowerCase().includes(q)
+    );
+  });
+
+  const directoryByEmail = new Map<string, string>(
+    [...clients, ...agents].map((p) => [p.email.toLowerCase(), p.full_name])
+  );
+
+  const activeRecipients: { email: string; name?: string }[] = (() => {
+    const rawList =
       audience === "custom"
         ? customEmails
-            .split(",")
+            .split(/[\n,;]+/)
             .map((x) => x.trim())
             .filter(Boolean)
         : selectedEmails;
+    const seen = new Set<string>();
+    const out: { email: string; name?: string }[] = [];
+    for (const raw of rawList) {
+      const key = raw.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ email: raw, name: directoryByEmail.get(key) });
+    }
+    return out;
+  })();
+
+  const removeRecipient = (targetEmail: string) => {
+    const targetLower = targetEmail.toLowerCase();
+    if (audience === "custom") {
+      const remaining = customEmails
+        .split(/[\n,;]+/)
+        .map((x) => x.trim())
+        .filter((x) => x && x.toLowerCase() !== targetLower);
+      setCustomEmails(remaining.join(", "));
+      return;
+    }
+    setSelectedEmails((prev) =>
+      prev.filter((x) => x.toLowerCase() !== targetLower)
+    );
+  };
+
+  const handleSendEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const recipients = activeRecipients.map((r) => r.email);
     if (recipients.length === 0) {
       notify("err", "Select at least one recipient");
+      return;
+    }
+    if (!emailBody.replace(/<[^>]+>/g, "").trim()) {
+      notify("err", "Please write your email message");
       return;
     }
     try {
@@ -211,17 +258,30 @@ export default function CRMAndLetters() {
           subject: emailSubject,
           body_html: emailBody,
           category: "manual",
-          nodemailer_url: nodemailerUrl || null,
         }),
       });
-      notify(
-        "ok",
-        resp.configured
-          ? `Dispatched to ${recipients.length} recipient(s) via Nodemailer API`
-          : `Saved ${recipients.length} email(s) to outbox log (set NODEMAILER_API_URL in backend .env or URL field to deliver live)`
-      );
-      setEmailSubject("");
-      setEmailBody("");
+      const results: { email: string; status: string; detail?: string }[] = Array.isArray(resp?.results)
+        ? resp.results
+        : [];
+      const sentCount = results.filter((r) => r.status === "sent").length;
+      const queuedCount = results.filter((r) => r.status === "queued").length;
+      const failed = results.filter((r) => r.status === "failed");
+      if (failed.length > 0 && sentCount === 0 && queuedCount === 0) {
+        notify("err", `Email dispatch failed: ${failed[0].detail || "Check SMTP / Nodemailer key"}`);
+      } else if (failed.length > 0) {
+        notify("err", `Sent ${sentCount}, failed ${failed.length}: ${failed[0].detail || "Check Email Logs"}`);
+      } else if (resp.configured) {
+        notify("ok", `Dispatched to ${sentCount || recipients.length} recipient(s) via Nodemailer API`);
+        setEmailSubject("");
+        setEmailBody("");
+      } else {
+        notify(
+          "ok",
+          `Saved ${queuedCount || recipients.length} email(s) to outbox log (set NODEMAILER_API_URL on backend to deliver live)`
+        );
+        setEmailSubject("");
+        setEmailBody("");
+      }
       await loadAll();
     } catch (e: unknown) {
       notify("err", e instanceof Error ? e.message : "Email dispatch failed");
@@ -289,6 +349,7 @@ export default function CRMAndLetters() {
           client_name: cli.full_name,
           estate_name: first.estate_name || prev.estate_name,
           plot_number: first.plot_number || prev.plot_number,
+          reg_no: first.allocation_ref || prev.reg_no,
           amount:
             first.amount_purchased != null
               ? String(first.amount_purchased)
@@ -320,6 +381,7 @@ export default function CRMAndLetters() {
             estate_name: letterVars.estate_name,
             amount: letterVars.amount ? Number(letterVars.amount) : null,
             date: letterVars.date,
+            reg_no: letterVars.reg_no || null,
           }),
         }
       );
@@ -347,10 +409,10 @@ export default function CRMAndLetters() {
 
   const handlePrintLetter = () => {
     if (!renderedHtml) return;
-    const w = window.open("", "_blank", "width=800,height=700");
+    const w = window.open("", "_blank", "width=850,height=1000");
     if (!w) return;
     w.document.write(
-      `<html><head><title>De Reality Spec Official Letter</title></head><body style="padding:40px">${renderedHtml}<script>window.print();</script></body></html>`
+      `<!DOCTYPE html><html><head><title>Official Letter</title><style>@page{size:A4;margin:0;}html,body{margin:0;padding:0;background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact;}</style></head><body>${renderedHtml}<script>window.onload=function(){window.print();};<\/script></body></html>`
     );
     w.document.close();
   };
@@ -417,6 +479,8 @@ export default function CRMAndLetters() {
               onChange={(e) => {
                 const next = e.target.value as typeof audience;
                 setAudience(next);
+                setCandidateVisibleCount(10);
+                setToVisibleCount(6);
                 if (next === "all_clients")
                   setSelectedEmails(clients.map((c) => c.email));
                 if (next === "all_agents")
@@ -435,6 +499,8 @@ export default function CRMAndLetters() {
                 value={filterEstateId}
                 onChange={(e) => {
                   setFilterEstateId(e.target.value);
+                  setCandidateVisibleCount(10);
+                  setToVisibleCount(6);
                   const matches = clients
                     .filter(
                       (c) => !e.target.value || c.estate_id === e.target.value
@@ -456,39 +522,94 @@ export default function CRMAndLetters() {
             {audience === "custom" ? (
               <textarea
                 rows={4}
-                placeholder="Comma-separated emails..."
+                placeholder="Comma or newline-separated emails..."
                 value={customEmails}
                 onChange={(e) => setCustomEmails(e.target.value)}
                 className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
               />
             ) : (
-              <div className="max-h-72 overflow-y-auto divide-y divide-border-faint border border-border-faint rounded-lg">
-                {candidateRecipients.map((r) => {
-                  const checked = selectedEmails.includes(r.email);
-                  return (
-                    <label
-                      key={r.email}
-                      className="flex items-start gap-2.5 p-2.5 text-xs cursor-pointer hover:bg-canvas-subtle"
+              <div className="space-y-2">
+                <input
+                  value={recipientSearch}
+                  onChange={(e) => {
+                    setRecipientSearch(e.target.value);
+                    setCandidateVisibleCount(10);
+                  }}
+                  placeholder="Search recipients by name or email..."
+                  className="w-full px-2.5 py-1.5 text-xs border border-border-light rounded-lg bg-canvas"
+                />
+                <div className="flex items-center justify-between text-[11px] text-charcoal-muted px-0.5">
+                  <span>
+                    {selectedEmails.length} of {candidateRecipients.length} selected
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedEmails(candidateRecipients.map((r) => r.email))
+                      }
+                      className="text-purple-brand hover:underline font-medium"
                     >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() =>
-                          setSelectedEmails(
-                            checked
-                              ? selectedEmails.filter((x) => x !== r.email)
-                              : [...selectedEmails, r.email]
-                          )
-                        }
-                        className="mt-0.5"
-                      />
-                      <div>
-                        <p className="font-medium text-charcoal">{r.name}</p>
-                        <p className="text-charcoal-faint">{r.email}</p>
-                      </div>
-                    </label>
-                  );
-                })}
+                      Select all
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedEmails([])}
+                      className="text-charcoal-faint hover:text-charcoal hover:underline"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </div>
+                <div className="max-h-72 overflow-y-auto divide-y divide-border-faint border border-border-faint rounded-lg">
+                  {filteredCandidates.length === 0 ? (
+                    <p className="p-3 text-xs text-charcoal-faint text-center">
+                      No matching recipients found.
+                    </p>
+                  ) : (
+                    filteredCandidates
+                      .slice(0, candidateVisibleCount)
+                      .map((r) => {
+                        const checked = selectedEmails.includes(r.email);
+                        return (
+                          <label
+                            key={r.email}
+                            className="flex items-start gap-2.5 p-2.5 text-xs cursor-pointer hover:bg-canvas-subtle"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setSelectedEmails(
+                                  checked
+                                    ? selectedEmails.filter((x) => x !== r.email)
+                                    : [...selectedEmails, r.email]
+                                )
+                              }
+                              className="mt-0.5"
+                            />
+                            <div className="min-w-0">
+                              <p className="font-medium text-charcoal truncate">
+                                {r.name}
+                              </p>
+                              <p className="text-charcoal-faint truncate">
+                                {r.email}
+                              </p>
+                            </div>
+                          </label>
+                        );
+                      })
+                  )}
+                </div>
+                {filteredCandidates.length > candidateVisibleCount && (
+                  <button
+                    type="button"
+                    onClick={() => setCandidateVisibleCount((prev) => prev + 15)}
+                    className="w-full py-1.5 text-xs font-medium text-purple-brand border border-border-light rounded-lg hover:bg-canvas-subtle transition"
+                  >
+                    View more ({filteredCandidates.length - candidateVisibleCount} more)
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -516,12 +637,87 @@ export default function CRMAndLetters() {
                     : "Email Only · Nodemailer API"}
                 </span>
               </div>
-              <input
-                placeholder="Optional Nodemailer URL override (defaults to /api/nodemailer/send)"
-                value={nodemailerUrl}
-                onChange={(e) => setNodemailerUrl(e.target.value)}
-                className="w-full px-3 py-2 text-xs border border-border-light rounded-lg bg-canvas-subtle"
-              />
+
+              {/* Queued Recipients ("To:") Preview with incremental View More */}
+              <div className="rounded-lg border border-border-light bg-canvas-subtle p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-charcoal">
+                    To ({activeRecipients.length}{" "}
+                    {activeRecipients.length === 1 ? "recipient" : "recipients"})
+                  </span>
+                  {activeRecipients.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (audience === "custom") setCustomEmails("");
+                        else setSelectedEmails([]);
+                        setToVisibleCount(6);
+                      }}
+                      className="text-[11px] text-charcoal-faint hover:text-charcoal hover:underline"
+                    >
+                      Clear recipients
+                    </button>
+                  )}
+                </div>
+
+                {activeRecipients.length === 0 ? (
+                  <p className="text-xs text-charcoal-faint">
+                    No recipients selected yet — select recipients on the left or enter custom emails.
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {activeRecipients.slice(0, toVisibleCount).map((r) => (
+                      <span
+                        key={r.email}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-canvas border border-border-light text-[11px] text-charcoal max-w-full"
+                      >
+                        <span className="truncate max-w-[230px]">
+                          {r.name ? (
+                            <>
+                              <strong className="font-medium">{r.name}</strong>{" "}
+                              <span className="text-charcoal-faint">
+                                &lt;{r.email}&gt;
+                              </span>
+                            </>
+                          ) : (
+                            r.email
+                          )}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => removeRecipient(r.email)}
+                          title={`Remove ${r.email}`}
+                          className="text-charcoal-faint hover:text-red-alert flex-shrink-0"
+                        >
+                          <X size={11} />
+                        </button>
+                      </span>
+                    ))}
+
+                    {activeRecipients.length > toVisibleCount && (
+                      <button
+                        type="button"
+                        onClick={() => setToVisibleCount((prev) => prev + 10)}
+                        className="px-2.5 py-1 rounded-full bg-purple-brand/10 text-purple-brand hover:bg-purple-brand/20 text-[11px] font-semibold transition"
+                      >
+                        View more (
+                        {activeRecipients.length - toVisibleCount} remaining)
+                      </button>
+                    )}
+
+                    {toVisibleCount > 6 && activeRecipients.length > 6 && (
+                      <button
+                        type="button"
+                        onClick={() => setToVisibleCount(6)}
+                        className="px-2 py-1 text-[11px] text-charcoal-faint hover:text-charcoal hover:underline"
+                      >
+                        Show fewer
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+
               <input
                 required
                 placeholder="Email Subject *"
@@ -529,13 +725,11 @@ export default function CRMAndLetters() {
                 onChange={(e) => setEmailSubject(e.target.value)}
                 className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
               />
-              <textarea
-                required
-                rows={6}
-                placeholder="Write HTML or plain text email message..."
+              <RichTextEditor
                 value={emailBody}
-                onChange={(e) => setEmailBody(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-border-light rounded-lg"
+                onChange={setEmailBody}
+                placeholder="Write your email message here..."
+                minHeightClass="min-h-[160px]"
               />
               <button
                 type="submit"
@@ -799,19 +993,32 @@ export default function CRMAndLetters() {
                     </div>
                     <button
                       onClick={async () => {
-                        await apiFetch("/crm/email/send", {
-                          method: "POST",
-                          body: JSON.stringify({
-                            recipients: [b.email],
-                            subject: bdayCfg.subject,
-                            body_html: bdayCfg.message.replace(
-                              "{{client_name}}",
-                              b.full_name
-                            ),
-                            category: "birthday",
-                          }),
-                        });
-                        notify("ok", `Birthday greeting queued for ${b.full_name}`);
+                        try {
+                          const resp = await apiFetch("/crm/email/send", {
+                            method: "POST",
+                            body: JSON.stringify({
+                              recipients: [b.email],
+                              subject: bdayCfg.subject,
+                              body_html: bdayCfg.message.replace(
+                                "{{client_name}}",
+                                b.full_name
+                              ),
+                              category: "birthday",
+                            }),
+                          });
+                          const first = Array.isArray(resp?.results) ? resp.results[0] : null;
+                          if (first?.status === "failed") {
+                            notify("err", `Birthday greeting failed: ${first.detail || "Check Email Logs"}`);
+                          } else {
+                            notify(
+                              "ok",
+                              `Birthday greeting ${first?.status === "sent" ? "sent" : "queued"} for ${b.full_name}`
+                            );
+                          }
+                          await loadAll();
+                        } catch (err: unknown) {
+                          notify("err", err instanceof Error ? err.message : "Failed to send greeting");
+                        }
                       }}
                       className="px-2.5 py-1 text-[11px] bg-purple-soft text-purple-brand rounded-md font-medium"
                     >
@@ -860,10 +1067,16 @@ export default function CRMAndLetters() {
                   <button
                     onClick={async (e) => {
                       e.stopPropagation();
-                      await apiFetch(`/letters/templates/${tpl.id}`, {
-                        method: "DELETE",
-                      });
-                      loadAll();
+                      if (!confirm(`Delete template "${tpl.name}"?`)) return;
+                      try {
+                        await apiFetch(`/letters/templates/${tpl.id}`, {
+                          method: "DELETE",
+                        });
+                        notify("ok", `Deleted template "${tpl.name}"`);
+                        await loadAll();
+                      } catch (err: unknown) {
+                        notify("err", err instanceof Error ? err.message : "Failed to delete template");
+                      }
                     }}
                     className="text-charcoal-faint hover:text-red-stat"
                   >
@@ -920,13 +1133,20 @@ export default function CRMAndLetters() {
                     <option value="Staff">Staff</option>
                   </select>
                 </div>
-                <textarea
-                  rows={5}
+                <RichTextEditor
                   value={newTpl.body_html}
-                  onChange={(e) =>
-                    setNewTpl({ ...newTpl, body_html: e.target.value })
-                  }
-                  className="w-full px-3 py-2 text-xs font-mono border border-border-light rounded-lg"
+                  onChange={(html) => setNewTpl({ ...newTpl, body_html: html })}
+                  placeholder="Write your official letter template..."
+                  minHeightClass="min-h-[140px]"
+                  variables={[
+                    { token: "{{client_name}}", label: "Client Name" },
+                    { token: "{{plot_number}}", label: "Plot No." },
+                    { token: "{{estate_name}}", label: "Estate Name" },
+                    { token: "{{reg_no}}", label: "Reg. No." },
+                    { token: "{{amount}}", label: "Amount" },
+                    { token: "{{date}}", label: "Date" },
+                    { token: "{{company_name}}", label: "Company" },
+                  ]}
                 />
                 <textarea
                   rows={2}
@@ -1064,6 +1284,14 @@ export default function CRMAndLetters() {
                     }
                     className="px-3 py-2 text-sm border border-border-light rounded-lg"
                   />
+                  <input
+                    placeholder="Reg. No / File Ref (optional)"
+                    value={letterVars.reg_no}
+                    onChange={(e) =>
+                      setLetterVars({ ...letterVars, reg_no: e.target.value })
+                    }
+                    className="px-3 py-2 text-sm border border-border-light rounded-lg"
+                  />
                 </div>
                 <div className="flex gap-3">
                   <button
@@ -1086,10 +1314,14 @@ export default function CRMAndLetters() {
             )}
 
             {renderedHtml && (
-              <div
-                className="bg-canvas rounded-xl border border-border-light p-8 shadow-sm"
-                dangerouslySetInnerHTML={{ __html: sanitizeHtmlClient(renderedHtml) }}
-              />
+              <div className="bg-canvas-subtle rounded-xl border border-border-light p-3 shadow-sm">
+                <iframe
+                  title="Official Letter Preview"
+                  sandbox=""
+                  srcDoc={`<!DOCTYPE html><html><body style="margin:0;background:#fff;">${renderedHtml}</body></html>`}
+                  className="w-full min-h-[780px] bg-white rounded-lg border border-border-faint"
+                />
+              </div>
             )}
           </div>
         </div>

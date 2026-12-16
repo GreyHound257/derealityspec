@@ -17,6 +17,7 @@ import {
   Newspaper,
   Images,
   Pencil,
+  Palette,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 
@@ -86,11 +87,38 @@ const DEFAULT_CMS_SETTINGS = {
     email_agent_commission: true,
     email_birthday_greetings: true,
   } as Record<string, boolean>,
+  logo_url: "",
+  favicon_url: "",
+  primary_color: "#003366",
+  accent_color: "#DC2626",
+  sidebar_color: "#002244",
+  referral_prefix: "DRS",
+  currency_symbol: "₦",
+  currency_code: "NGN",
+  bank_name: "Zenith Bank Plc",
+  bank_account_name: "De Reality Spec Ltd.",
+  bank_account_number: "1017506001",
+  secondary_bank_name: "",
+  secondary_bank_account_name: "",
+  secondary_bank_account_number: "",
+  letterhead_url: "",
+  letterhead_mode: "none" as "none" | "header_banner" | "full_page_bg",
+  letterhead_banner_align: "full" as "left" | "center" | "right" | "full",
+  letterhead_padding_top_mm: 28,
+  letterhead_padding_bottom_mm: 18,
+  letterhead_footer_text: "",
+  email_banner_url: "",
+  email_banner_mode: "brand_header" as "brand_header" | "banner_only" | "banner_and_brand",
+  default_commission_tiers_json: [{ tier: 1, label: "Realtor", pct: 10 }] as {
+    tier: number;
+    label: string;
+    pct: number;
+  }[],
 };
 
 export default function CMSSetup() {
   const [activeTab, setActiveTab] = useState<
-    "general" | "pages" | "blog" | "sliders-team" | "notifications" | "storage"
+    "general" | "branding" | "pages" | "blog" | "sliders-team" | "notifications" | "storage"
   >("general");
   const [driveStatus, setDriveStatus] = useState<{
     mode: string;
@@ -437,6 +465,7 @@ export default function CMSSetup() {
       <div className="flex flex-wrap gap-2 border-b border-border-light">
         {[
           { id: "general", label: "Company & Hero Copy", icon: Globe },
+          { id: "branding", label: "Branding, Bank & Letterheads", icon: Palette },
           { id: "pages", label: `Custom Pages (${pages.length})`, icon: FileText },
           { id: "blog", label: `Blog & Articles (${posts.length})`, icon: Newspaper },
           { id: "sliders-team", label: "Sliders & Management", icon: Images },
@@ -563,6 +592,538 @@ export default function CMSSetup() {
         </div>
       )}
 
+      {/* White-Label Branding, Bank Vault, Letterhead Stationery & Default Commissions */}
+      {activeTab === "branding" && (
+        <div className="space-y-6">
+          <div className="bg-canvas rounded-xl border border-border-light p-6 space-y-4">
+            <h4 className="text-sm font-semibold text-charcoal">
+              Brand Identity, Theme Colors & Referral Prefix
+            </h4>
+            <p className="text-xs text-charcoal-muted">
+              Configure your company&apos;s visual identity, referral code prefix, and currency without touching source code.
+            </p>
+            <div className="grid sm:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-charcoal mb-1">
+                  Primary Brand Color
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="color"
+                    value={settings.primary_color || "#003366"}
+                    onChange={(e) =>
+                      setSettings({ ...settings, primary_color: e.target.value })
+                    }
+                    className="w-10 h-9 rounded border border-border-light cursor-pointer"
+                  />
+                  <input
+                    value={settings.primary_color || "#003366"}
+                    onChange={(e) =>
+                      setSettings({ ...settings, primary_color: e.target.value })
+                    }
+                    className="flex-1 px-2.5 py-2 text-xs font-mono border border-border-light rounded-lg"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-charcoal mb-1">
+                  Accent Color
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="color"
+                    value={settings.accent_color || "#DC2626"}
+                    onChange={(e) =>
+                      setSettings({ ...settings, accent_color: e.target.value })
+                    }
+                    className="w-10 h-9 rounded border border-border-light cursor-pointer"
+                  />
+                  <input
+                    value={settings.accent_color || "#DC2626"}
+                    onChange={(e) =>
+                      setSettings({ ...settings, accent_color: e.target.value })
+                    }
+                    className="flex-1 px-2.5 py-2 text-xs font-mono border border-border-light rounded-lg"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-charcoal mb-1">
+                  Referral Prefix (e.g. DRS)
+                </label>
+                <input
+                  value={settings.referral_prefix || "DRS"}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      referral_prefix: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 10),
+                    })
+                  }
+                  className="w-full px-3 py-2 text-sm font-mono border border-border-light rounded-lg"
+                />
+              </div>
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-4 pt-2">
+              <div>
+                <label className="block text-xs font-medium text-charcoal mb-1">
+                  Company Logo URL (or upload)
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    placeholder="/images/logo-mark.png or uploaded URL"
+                    value={settings.logo_url || ""}
+                    onChange={(e) =>
+                      setSettings({ ...settings, logo_url: e.target.value })
+                    }
+                    className="flex-1 px-3 py-2 text-xs border border-border-light rounded-lg"
+                  />
+                  <label className="inline-flex items-center gap-1 px-3 py-2 text-xs border border-border-light rounded-lg cursor-pointer hover:border-purple-brand">
+                    <Upload size={12} /> Upload
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = "";
+                        if (!f) return;
+                        try {
+                          const fd = new FormData();
+                          fd.append("file", f);
+                          fd.append("subfolder", "branding");
+                          fd.append("conflict_action", "rename");
+                          const res = await apiFetch("/storage/drive/upload", { method: "POST", body: fd });
+                          if (res?.url) {
+                            setSettings((prev) => ({ ...prev, logo_url: res.url }));
+                            notify("ok", "Logo uploaded — click Save Changes");
+                          }
+                        } catch (err: unknown) {
+                          notify("err", err instanceof Error ? err.message : "Logo upload failed");
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
+              <CurrencySelector
+                symbol={settings.currency_symbol}
+                code={settings.currency_code}
+                onChange={(currency_symbol, currency_code) =>
+                  setSettings({ ...settings, currency_symbol, currency_code })
+                }
+              />
+            </div>
+          </div>
+
+          {/* Corporate Bank Transfer Vault */}
+          <div className="bg-canvas rounded-xl border border-border-light p-6 space-y-4">
+            <h4 className="text-sm font-semibold text-charcoal">
+              Corporate Bank Transfer Accounts (Shown on Public Checkout)
+            </h4>
+            <div className="grid sm:grid-cols-3 gap-3">
+              <input
+                placeholder="Primary Bank Name"
+                value={settings.bank_name || ""}
+                onChange={(e) => setSettings({ ...settings, bank_name: e.target.value })}
+                className="px-3 py-2 text-sm border border-border-light rounded-lg"
+              />
+              <input
+                placeholder="Primary Account Name"
+                value={settings.bank_account_name || ""}
+                onChange={(e) => setSettings({ ...settings, bank_account_name: e.target.value })}
+                className="px-3 py-2 text-sm border border-border-light rounded-lg"
+              />
+              <input
+                placeholder="Primary Account Number"
+                value={settings.bank_account_number || ""}
+                onChange={(e) => setSettings({ ...settings, bank_account_number: e.target.value })}
+                className="px-3 py-2 text-sm font-mono border border-border-light rounded-lg"
+              />
+              <input
+                placeholder="Secondary Bank Name (optional)"
+                value={settings.secondary_bank_name || ""}
+                onChange={(e) => setSettings({ ...settings, secondary_bank_name: e.target.value })}
+                className="px-3 py-2 text-sm border border-border-light rounded-lg"
+              />
+              <input
+                placeholder="Secondary Account Name (optional)"
+                value={settings.secondary_bank_account_name || ""}
+                onChange={(e) => setSettings({ ...settings, secondary_bank_account_name: e.target.value })}
+                className="px-3 py-2 text-sm border border-border-light rounded-lg"
+              />
+              <input
+                placeholder="Secondary Account Number (optional)"
+                value={settings.secondary_bank_account_number || ""}
+                onChange={(e) => setSettings({ ...settings, secondary_bank_account_number: e.target.value })}
+                className="px-3 py-2 text-sm font-mono border border-border-light rounded-lg"
+              />
+            </div>
+          </div>
+
+          {/* Official Letterhead Stationery */}
+          <div className="bg-canvas rounded-xl border border-border-light p-6 space-y-4">
+            <h4 className="text-sm font-semibold text-charcoal">
+              Official Legal Letterhead Stationery
+            </h4>
+            <p className="text-xs text-charcoal-muted">
+              Upload your existing company letterhead image (PNG/JPG) as either a top Header Banner or a full A4 page background, or use the built-in corporate stationery.
+            </p>
+            <div className="grid sm:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-charcoal mb-1">
+                  Letterhead Mode
+                </label>
+                <select
+                  value={settings.letterhead_mode || "none"}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      letterhead_mode: e.target.value as "none" | "header_banner" | "full_page_bg",
+                    })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+                >
+                  <option value="none">Built-in Corporate Letterhead (Logo + Address)</option>
+                  <option value="header_banner">Uploaded Header Banner Image</option>
+                  <option value="full_page_bg">Uploaded Full-Page A4 Stationery</option>
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-charcoal mb-1">
+                  Letterhead Image URL (or Upload PNG/JPG)
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    placeholder="https://... or /uploads/letterheads/..."
+                    value={settings.letterhead_url || ""}
+                    onChange={(e) => setSettings({ ...settings, letterhead_url: e.target.value })}
+                    className="flex-1 px-3 py-2 text-xs border border-border-light rounded-lg"
+                  />
+                  <label className="inline-flex items-center gap-1 px-3 py-2 text-xs border border-border-light rounded-lg cursor-pointer hover:border-purple-brand">
+                    <Upload size={12} /> Upload Letterhead
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = "";
+                        if (!f) return;
+                        try {
+                          const fd = new FormData();
+                          fd.append("file", f);
+                          fd.append("subfolder", "letterheads");
+                          fd.append("conflict_action", "rename");
+                          const res = await apiFetch("/storage/drive/upload", { method: "POST", body: fd });
+                          if (res?.url) {
+                            setSettings((prev) => ({
+                              ...prev,
+                              letterhead_url: res.url,
+                              letterhead_mode: prev.letterhead_mode === "none" ? "header_banner" : prev.letterhead_mode,
+                            }));
+                            notify("ok", "Letterhead uploaded — click Save Changes");
+                          }
+                        } catch (err: unknown) {
+                          notify("err", err instanceof Error ? err.message : "Letterhead upload failed");
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-medium text-charcoal">
+                    Top Margin Padding (mm)
+                  </label>
+                  <span className="text-[11px] font-mono text-charcoal-muted">
+                    {settings.letterhead_padding_top_mm ?? 28} mm
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="range"
+                    min={10}
+                    max={80}
+                    value={settings.letterhead_padding_top_mm ?? 28}
+                    onChange={(e) =>
+                      setSettings({ ...settings, letterhead_padding_top_mm: Number(e.target.value) })
+                    }
+                    className="flex-1 accent-purple-brand"
+                  />
+                  <input
+                    type="number"
+                    min={10}
+                    max={80}
+                    value={settings.letterhead_padding_top_mm ?? 28}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      if (!Number.isNaN(val)) {
+                        setSettings({ ...settings, letterhead_padding_top_mm: Math.max(10, Math.min(80, val)) });
+                      }
+                    }}
+                    className="w-16 px-2 py-1.5 text-xs font-mono border border-border-light rounded-lg"
+                  />
+                </div>
+              </div>
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-medium text-charcoal">
+                    Bottom Margin Padding (mm)
+                  </label>
+                  <span className="text-[11px] font-mono text-charcoal-muted">
+                    {settings.letterhead_padding_bottom_mm ?? 18} mm
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="range"
+                    min={10}
+                    max={60}
+                    value={settings.letterhead_padding_bottom_mm ?? 18}
+                    onChange={(e) =>
+                      setSettings({ ...settings, letterhead_padding_bottom_mm: Number(e.target.value) })
+                    }
+                    className="flex-1 accent-purple-brand"
+                  />
+                  <input
+                    type="number"
+                    min={10}
+                    max={60}
+                    value={settings.letterhead_padding_bottom_mm ?? 18}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      if (!Number.isNaN(val)) {
+                        setSettings({ ...settings, letterhead_padding_bottom_mm: Math.max(10, Math.min(60, val)) });
+                      }
+                    }}
+                    className="w-16 px-2 py-1.5 text-xs font-mono border border-border-light rounded-lg"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-charcoal mb-1">
+                  Footer Line (Optional)
+                </label>
+                <input
+                  placeholder="RC No. 123456 · Registered Real Estate Developers"
+                  value={settings.letterhead_footer_text || ""}
+                  onChange={(e) => setSettings({ ...settings, letterhead_footer_text: e.target.value })}
+                  className="w-full px-3 py-2 text-xs border border-border-light rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-charcoal mb-1">
+                  Header / Banner Alignment
+                </label>
+                <select
+                  value={settings.letterhead_banner_align || "full"}
+                  disabled={settings.letterhead_mode === "full_page_bg"}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      letterhead_banner_align: e.target.value as "left" | "center" | "right" | "full",
+                    })
+                  }
+                  className="w-full px-3 py-2 text-xs border border-border-light rounded-lg bg-canvas disabled:opacity-50"
+                >
+                  <option value="full">Full Width (Banner) / Classic Left (Built-in)</option>
+                  <option value="left">Left Aligned</option>
+                  <option value="center">Centered</option>
+                  <option value="right">Right Aligned</option>
+                </select>
+              </div>
+            </div>
+
+            <LetterheadLivePreview
+              companyName={settings.company_name}
+              tagline={settings.tagline}
+              contactEmail={settings.contact_email}
+              contactPhone={settings.contact_phone}
+              officeAddress={settings.office_address}
+              logoUrl={settings.logo_url}
+              primaryColor={settings.primary_color}
+              accentColor={settings.accent_color}
+              currencySymbol={settings.currency_symbol}
+              letterheadMode={settings.letterhead_mode}
+              letterheadUrl={settings.letterhead_url}
+              bannerAlign={settings.letterhead_banner_align}
+              paddingTopMm={settings.letterhead_padding_top_mm ?? 28}
+              paddingBottomMm={settings.letterhead_padding_bottom_mm ?? 18}
+              footerText={settings.letterhead_footer_text}
+            />
+          </div>
+
+          {/* Email Header Logo & Optional Email Banner */}
+          <div className="bg-canvas rounded-xl border border-border-light p-6 space-y-4">
+            <h4 className="text-sm font-semibold text-charcoal">
+              Outgoing Email Branding &amp; Optional Email Banner
+            </h4>
+            <p className="text-xs text-charcoal-muted">
+              Every email automatically includes your company logo and brand colors. If you already have a designed email banner image (recommended width: 600–1200px PNG/JPG), upload it below.
+            </p>
+            <div className="grid sm:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-charcoal mb-1">
+                  Email Header Style
+                </label>
+                <select
+                  value={settings.email_banner_mode || "brand_header"}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      email_banner_mode: e.target.value as "brand_header" | "banner_only" | "banner_and_brand",
+                    })
+                  }
+                  className="w-full px-3 py-2 text-xs border border-border-light rounded-lg bg-canvas"
+                >
+                  <option value="brand_header">Built-in Brand Header (Logo + Colors)</option>
+                  <option value="banner_only">Uploaded Email Banner Only</option>
+                  <option value="banner_and_brand">Brand Header + Email Banner</option>
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-charcoal mb-1">
+                  Email Header Banner URL (Optional PNG/JPG)
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    placeholder="https://... or /uploads/branding/..."
+                    value={settings.email_banner_url || ""}
+                    onChange={(e) => setSettings({ ...settings, email_banner_url: e.target.value })}
+                    className="flex-1 px-3 py-2 text-xs border border-border-light rounded-lg"
+                  />
+                  <label className="inline-flex items-center gap-1 px-3 py-2 text-xs border border-border-light rounded-lg cursor-pointer hover:border-purple-brand">
+                    <Upload size={12} /> Upload Banner
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = "";
+                        if (!f) return;
+                        try {
+                          const fd = new FormData();
+                          fd.append("file", f);
+                          fd.append("subfolder", "branding");
+                          fd.append("conflict_action", "rename");
+                          const res = await apiFetch("/storage/drive/upload", { method: "POST", body: fd });
+                          if (res?.url) {
+                            setSettings((prev) => ({
+                              ...prev,
+                              email_banner_url: res.url,
+                              email_banner_mode: prev.email_banner_mode === "brand_header" ? "banner_only" : prev.email_banner_mode,
+                            }));
+                            notify("ok", "Email banner uploaded — click Save Changes");
+                          }
+                        } catch (err: unknown) {
+                          notify("err", err instanceof Error ? err.message : "Banner upload failed");
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <EmailHeaderLivePreview
+              companyName={settings.company_name}
+              tagline={settings.tagline}
+              logoUrl={settings.logo_url}
+              primaryColor={settings.primary_color}
+              accentColor={settings.accent_color}
+              emailBannerUrl={settings.email_banner_url}
+              emailBannerMode={settings.email_banner_mode}
+            />
+          </div>
+
+          {/* Default Company Commission Tiers */}
+          <div className="bg-canvas rounded-xl border border-border-light p-6 space-y-3">
+            <div className="flex items-center justify-between">
+              <div>
+                <h4 className="text-sm font-semibold text-charcoal">
+                  Company Default Commission Tiers (Can be overridden per Estate)
+                </h4>
+                <p className="text-xs text-charcoal-muted">
+                  Leave empty for 0% default commission, or configure 1, 2, or 3+ tiers (e.g. 10% Realtor, 3% Upline 1, 2% Upline 2).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const list = settings.default_commission_tiers_json || [];
+                  setSettings({
+                    ...settings,
+                    default_commission_tiers_json: [
+                      ...list,
+                      {
+                        tier: list.length + 1,
+                        label: list.length === 0 ? "Realtor" : `Upline ${list.length}`,
+                        pct: list.length === 0 ? 10 : 2,
+                      },
+                    ],
+                  });
+                }}
+                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-purple-soft text-purple-brand rounded-lg"
+              >
+                <Plus size={12} /> Add Tier
+              </button>
+            </div>
+            {(settings.default_commission_tiers_json || []).length === 0 ? (
+              <p className="text-xs text-charcoal-faint italic">No default commission tiers (0% commission unless set per estate).</p>
+            ) : (
+              <div className="space-y-2">
+                {(settings.default_commission_tiers_json || []).map((t, i) => (
+                  <div key={i} className="grid grid-cols-12 gap-2 items-center">
+                    <span className="col-span-2 text-xs font-mono text-charcoal-muted">Tier {i + 1}</span>
+                    <input
+                      value={t.label}
+                      onChange={(e) => {
+                        const next = [...(settings.default_commission_tiers_json || [])];
+                        next[i] = { ...next[i], tier: i + 1, label: e.target.value };
+                        setSettings({ ...settings, default_commission_tiers_json: next });
+                      }}
+                      placeholder="Label (e.g. Realtor)"
+                      className="col-span-6 px-3 py-1.5 text-xs border border-border-light rounded-lg"
+                    />
+                    <div className="col-span-3 flex items-center gap-1">
+                      <input
+                        type="number"
+                        step="0.1"
+                        min={0}
+                        max={100}
+                        value={t.pct}
+                        onChange={(e) => {
+                          const next = [...(settings.default_commission_tiers_json || [])];
+                          next[i] = { ...next[i], tier: i + 1, pct: Number(e.target.value) || 0 };
+                          setSettings({ ...settings, default_commission_tiers_json: next });
+                        }}
+                        className="w-full px-2.5 py-1.5 text-xs border border-border-light rounded-lg"
+                      />
+                      <span className="text-xs text-charcoal-muted">%</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = (settings.default_commission_tiers_json || [])
+                          .filter((_, idx) => idx !== i)
+                          .map((item, idx) => ({ ...item, tier: idx + 1 }));
+                        setSettings({ ...settings, default_commission_tiers_json: next });
+                      }}
+                      className="col-span-1 text-charcoal-faint hover:text-red-stat flex justify-center"
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Custom Pages (like video scene10831) */}
       {activeTab === "pages" && (
         <div className="space-y-5">
@@ -654,10 +1215,16 @@ export default function CMSSetup() {
                       </button>
                       <button
                         onClick={async () => {
-                          await apiFetch(`/cms/pages/${p.id}`, {
-                            method: "DELETE",
-                          });
-                          loadAll();
+                          if (!confirm(`Delete page "${p.title}"?`)) return;
+                          try {
+                            await apiFetch(`/cms/pages/${p.id}`, {
+                              method: "DELETE",
+                            });
+                            notify("ok", `Deleted page "${p.title}"`);
+                            await loadAll();
+                          } catch (err: unknown) {
+                            notify("err", err instanceof Error ? err.message : "Failed to delete page");
+                          }
                         }}
                         className="text-charcoal-faint hover:text-red-stat"
                       >
@@ -952,11 +1519,15 @@ export default function CMSSetup() {
                         <button
                           type="button"
                           onClick={async () => {
-                            await apiFetch(`/cms/posts/${post.id}`, {
-                              method: "PATCH",
-                              body: JSON.stringify({ is_published: !post.is_published }),
-                            });
-                            loadAll();
+                            try {
+                              await apiFetch(`/cms/posts/${post.id}`, {
+                                method: "PATCH",
+                                body: JSON.stringify({ is_published: !post.is_published }),
+                              });
+                              await loadAll();
+                            } catch (err: unknown) {
+                              notify("err", err instanceof Error ? err.message : "Failed to update article status");
+                            }
                           }}
                           className={`px-2.5 py-1 rounded-full text-[11px] font-medium ${
                             post.is_published
@@ -969,10 +1540,16 @@ export default function CMSSetup() {
                         <button
                           type="button"
                           onClick={async () => {
-                            await apiFetch(`/cms/posts/${post.id}`, {
-                              method: "DELETE",
-                            });
-                            loadAll();
+                            if (!confirm(`Delete article "${post.title}"?`)) return;
+                            try {
+                              await apiFetch(`/cms/posts/${post.id}`, {
+                                method: "DELETE",
+                              });
+                              notify("ok", `Deleted article "${post.title}"`);
+                              await loadAll();
+                            } catch (err: unknown) {
+                              notify("err", err instanceof Error ? err.message : "Failed to delete article");
+                            }
                           }}
                           className="text-charcoal-faint hover:text-red-stat"
                         >
@@ -1437,6 +2014,491 @@ export default function CMSSetup() {
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+const CURRENCY_PRESETS = [
+  { code: "NGN", symbol: "₦", label: "NGN (₦) — Nigerian Naira" },
+  { code: "USD", symbol: "$", label: "USD ($) — US Dollar" },
+  { code: "GBP", symbol: "£", label: "GBP (£) — British Pound" },
+  { code: "EUR", symbol: "€", label: "EUR (€) — Euro" },
+  { code: "GHS", symbol: "₵", label: "GHS (₵) — Ghanaian Cedi" },
+  { code: "KES", symbol: "KSh", label: "KES (KSh) — Kenyan Shilling" },
+  { code: "ZAR", symbol: "R", label: "ZAR (R) — South African Rand" },
+  { code: "CAD", symbol: "C$", label: "CAD (C$) — Canadian Dollar" },
+  { code: "AED", symbol: "AED", label: "AED — UAE Dirham" },
+] as const;
+
+function CurrencySelector({
+  symbol,
+  code,
+  onChange,
+}: {
+  symbol?: string | null;
+  code?: string | null;
+  onChange: (symbol: string, code: string) => void;
+}) {
+  const currentCode = (code || "NGN").toUpperCase();
+  const matchedPreset = CURRENCY_PRESETS.find(
+    (c) => c.code === currentCode && (!symbol || c.symbol === symbol)
+  );
+  const [customMode, setCustomMode] = useState(false);
+  const selectValue = customMode || !matchedPreset ? "CUSTOM" : matchedPreset.code;
+
+  return (
+    <div className="space-y-2">
+      <div>
+        <label className="block text-xs font-medium text-charcoal mb-1">
+          Display Currency
+        </label>
+        <select
+          value={selectValue}
+          onChange={(e) => {
+            const val = e.target.value;
+            if (val === "CUSTOM") {
+              setCustomMode(true);
+              return;
+            }
+            setCustomMode(false);
+            const preset = CURRENCY_PRESETS.find((c) => c.code === val);
+            if (preset) {
+              onChange(preset.symbol, preset.code);
+            }
+          }}
+          className="w-full px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+        >
+          {CURRENCY_PRESETS.map((c) => (
+            <option key={c.code} value={c.code}>
+              {c.label}
+            </option>
+          ))}
+          <option value="CUSTOM">Custom Currency Symbol &amp; Code...</option>
+        </select>
+      </div>
+      {selectValue === "CUSTOM" && (
+        <div className="grid grid-cols-2 gap-2">
+          <div>
+            <label className="block text-[11px] font-medium text-charcoal-muted mb-0.5">
+              Symbol
+            </label>
+            <input
+              value={symbol || ""}
+              placeholder="₦"
+              onChange={(e) => onChange(e.target.value, currentCode)}
+              className="w-full px-2.5 py-1.5 text-xs border border-border-light rounded-lg"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-medium text-charcoal-muted mb-0.5">
+              Code
+            </label>
+            <input
+              value={currentCode}
+              placeholder="NGN"
+              onChange={(e) => onChange(symbol || "₦", e.target.value.toUpperCase().slice(0, 8))}
+              className="w-full px-2.5 py-1.5 text-xs font-mono border border-border-light rounded-lg"
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function isSafePreviewUrl(raw?: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("/") || trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
+    return trimmed;
+  }
+  return null;
+}
+
+function LetterheadLivePreview({
+  companyName,
+  tagline,
+  contactEmail,
+  contactPhone,
+  officeAddress,
+  logoUrl,
+  primaryColor,
+  accentColor,
+  currencySymbol,
+  letterheadMode,
+  letterheadUrl,
+  bannerAlign,
+  paddingTopMm,
+  paddingBottomMm,
+  footerText,
+}: {
+  companyName?: string | null;
+  tagline?: string | null;
+  contactEmail?: string | null;
+  contactPhone?: string | null;
+  officeAddress?: string | null;
+  logoUrl?: string | null;
+  primaryColor?: string | null;
+  accentColor?: string | null;
+  currencySymbol?: string | null;
+  letterheadMode?: "none" | "header_banner" | "full_page_bg" | string | null;
+  letterheadUrl?: string | null;
+  bannerAlign?: "left" | "center" | "right" | "full" | string | null;
+  paddingTopMm: number;
+  paddingBottomMm: number;
+  footerText?: string | null;
+}) {
+  const [showGuides, setShowGuides] = useState(true);
+  const company = companyName || "De Reality Spec Ltd.";
+  const primary = primaryColor || "#003366";
+  const accent = accentColor || "#DC2626";
+  const currency = currencySymbol || "₦";
+  const mode = letterheadMode || "none";
+  const align = bannerAlign || "full";
+  const safeLh = isSafePreviewUrl(letterheadUrl);
+  const safeLogo = isSafePreviewUrl(logoUrl) || "/images/logo-mark.png";
+  const isPdfLh = Boolean(safeLh && safeLh.toLowerCase().endsWith(".pdf"));
+  const topPct = (Math.max(10, Math.min(80, paddingTopMm)) / 297) * 100;
+  const bottomPct = (Math.max(10, Math.min(60, paddingBottomMm)) / 297) * 100;
+  const sidePct = (18 / 210) * 100;
+  const footerNote =
+    footerText || `${company} • ${officeAddress || "Corporate Head Office"} • ${contactPhone || "+234 700 000 0000"}`;
+
+  return (
+    <div className="pt-3 border-t border-border-light space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h5 className="text-xs font-semibold text-charcoal">
+            Live A4 Letterhead &amp; Margin Preview
+          </h5>
+          <p className="text-[11px] text-charcoal-muted">
+            Proportional A4 preview (210 × 297 mm). Margins save to the database when you click Save Changes.
+          </p>
+        </div>
+        <label className="inline-flex items-center gap-1.5 text-xs text-charcoal-muted cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={showGuides}
+            onChange={(e) => setShowGuides(e.target.checked)}
+            className="rounded border-border-light accent-purple-brand"
+          />
+          Show margin guides
+        </label>
+      </div>
+
+      <div className="bg-surface rounded-xl p-4 flex justify-center overflow-x-auto">
+        <div
+          className="relative w-full max-w-[460px] bg-white text-gray-900 shadow-lg border border-gray-200 rounded overflow-hidden select-none"
+          style={{
+            aspectRatio: "210 / 297",
+            backgroundImage:
+              mode === "full_page_bg" && safeLh && !isPdfLh ? `url("${safeLh}")` : undefined,
+            backgroundSize: "100% 100%",
+            backgroundRepeat: "no-repeat",
+            backgroundPosition: "top center",
+          }}
+        >
+          {/* Top/Bottom margin guide overlays */}
+          {showGuides && (
+            <>
+              <div
+                style={{ height: `${topPct}%` }}
+                className="pointer-events-none absolute top-0 inset-x-0 bg-purple-brand/10 border-b border-dashed border-purple-brand/70 z-10 flex items-end justify-end px-2 pb-0.5"
+              >
+                <span className="text-[9px] font-mono font-semibold text-purple-brand bg-white/85 px-1.5 rounded">
+                  Top margin: {paddingTopMm}mm
+                </span>
+              </div>
+              <div
+                style={{ height: `${bottomPct}%` }}
+                className="pointer-events-none absolute bottom-0 inset-x-0 bg-purple-brand/10 border-t border-dashed border-purple-brand/70 z-10 flex items-start justify-end px-2 pt-0.5"
+              >
+                <span className="text-[9px] font-mono font-semibold text-purple-brand bg-white/85 px-1.5 rounded">
+                  Bottom margin: {paddingBottomMm}mm
+                </span>
+              </div>
+            </>
+          )}
+
+          {/* Paged content frame matching backend render_letter_with_stationery */}
+          <div
+            className="relative h-full w-full flex flex-col justify-between text-[9px] sm:text-[10px] leading-relaxed"
+            style={{
+              paddingTop: `${topPct}%`,
+              paddingBottom: `${bottomPct}%`,
+              paddingLeft: `${sidePct}%`,
+              paddingRight: `${sidePct}%`,
+            }}
+          >
+            <div>
+              {mode === "header_banner" && safeLh && !isPdfLh && (
+                <div
+                  className="mb-2.5 pb-1.5"
+                  style={{ borderBottom: `2px solid ${primary}` }}
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={safeLh}
+                    alt={`${company} Letterhead`}
+                    className={
+                      align === "left"
+                        ? "max-w-[65%] w-auto max-h-14 object-contain block mr-auto"
+                        : align === "center"
+                        ? "max-w-[65%] w-auto max-h-14 object-contain block mx-auto"
+                        : align === "right"
+                        ? "max-w-[65%] w-auto max-h-14 object-contain block ml-auto"
+                        : "w-full max-h-14 object-contain block"
+                    }
+                  />
+                </div>
+              )}
+
+              {mode === "none" && align === "center" && (
+                <div
+                  className="text-center pb-2 mb-2.5"
+                  style={{ borderBottom: `2.5px solid ${primary}` }}
+                >
+                  <div className="flex justify-center mb-1">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={safeLogo}
+                      alt={company}
+                      className="h-7 w-auto object-contain"
+                    />
+                  </div>
+                  <div className="font-bold text-[11px] truncate" style={{ color: primary }}>
+                    {company}
+                  </div>
+                  {tagline && (
+                    <div className="text-[8px] text-gray-500 truncate">{tagline}</div>
+                  )}
+                  <div className="text-[7px] text-gray-600 mt-1 truncate">
+                    {[officeAddress, contactPhone, contactEmail].filter(Boolean).join(" • ")}
+                  </div>
+                </div>
+              )}
+
+              {mode === "none" && align === "right" && (
+                <div
+                  className="flex items-center justify-between gap-2 pb-2 mb-2.5"
+                  style={{ borderBottom: `2.5px solid ${primary}` }}
+                >
+                  <div
+                    className="text-left text-[7.5px] leading-tight text-gray-600 pr-2 flex-shrink-0 max-w-[42%]"
+                    style={{ borderRight: `2px solid ${accent}` }}
+                  >
+                    {officeAddress && <div className="truncate">{officeAddress}</div>}
+                    {contactPhone && <div>{contactPhone}</div>}
+                    {contactEmail && <div className="truncate">{contactEmail}</div>}
+                  </div>
+                  <div className="flex items-center gap-2 min-w-0 text-right">
+                    <div className="min-w-0">
+                      <div className="font-bold text-[11px] truncate" style={{ color: primary }}>
+                        {company}
+                      </div>
+                      {tagline && (
+                        <div className="text-[8px] text-gray-500 truncate">{tagline}</div>
+                      )}
+                    </div>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={safeLogo}
+                      alt={company}
+                      className="h-7 w-auto object-contain flex-shrink-0"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {mode === "none" && align !== "center" && align !== "right" && (
+                <div
+                  className="flex items-center justify-between gap-2 pb-2 mb-2.5"
+                  style={{ borderBottom: `2.5px solid ${primary}` }}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={safeLogo}
+                      alt={company}
+                      className="h-7 w-auto object-contain flex-shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <div
+                        className="font-bold text-[11px] truncate"
+                        style={{ color: primary }}
+                      >
+                        {company}
+                      </div>
+                      {tagline && (
+                        <div className="text-[8px] text-gray-500 truncate">{tagline}</div>
+                      )}
+                    </div>
+                  </div>
+                  <div
+                    className="text-right text-[7.5px] leading-tight text-gray-600 pl-2 flex-shrink-0 max-w-[42%]"
+                    style={{ borderLeft: `2px solid ${accent}` }}
+                  >
+                    {officeAddress && <div className="truncate">{officeAddress}</div>}
+                    {contactPhone && <div>{contactPhone}</div>}
+                    {contactEmail && <div className="truncate">{contactEmail}</div>}
+                  </div>
+                </div>
+              )}
+
+              {mode !== "none" && (!safeLh || isPdfLh) && (
+                <div className="mb-2 px-2 py-1.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[8.5px]">
+                  {isPdfLh
+                    ? "PDF letterhead selected — upload a PNG or JPG image for inline live preview & print background."
+                    : "Upload a PNG or JPG letterhead above (or paste a URL) to preview your custom stationery."}
+                </div>
+              )}
+
+              <div className="flex justify-between items-center text-[8px] text-gray-600 border-b border-gray-200 pb-1 mb-2">
+                <span>
+                  <strong>Our Ref:</strong> DRS/ALLOC/2026/001
+                </span>
+                <span>
+                  <strong>Date:</strong> {new Date().toLocaleDateString()}
+                </span>
+              </div>
+
+              <div className="space-y-1.5 text-gray-800">
+                <p className="font-bold text-[10px]" style={{ color: primary }}>
+                  PROVISIONAL LETTER OF ALLOCATION
+                </p>
+                <p>
+                  Dear <strong>Adebayo Johnson</strong>,
+                </p>
+                <p className="text-[8.5px] text-gray-700">
+                  Following confirmation of your payment of{" "}
+                  <strong>{currency}15,000,000</strong>, we are pleased to formally
+                  allocate <strong>Plot A12 (500 SQM)</strong> at{" "}
+                  <strong>Royal Garden Estate</strong> to you in line with our deed
+                  covenants and estate master plan.
+                </p>
+                <div className="pt-2 flex justify-between text-[8px] text-gray-600">
+                  <div>
+                    <div className="w-20 border-b border-gray-400 mb-0.5 h-3" />
+                    <span className="font-semibold">Managing Director</span>
+                  </div>
+                  <div className="text-right">
+                    <div className="w-20 border-b border-gray-400 mb-0.5 h-3 ml-auto" />
+                    <span className="font-semibold">Client Acceptance</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {mode !== "full_page_bg" && (
+              <div
+                className="pt-1.5 text-[7.5px] text-gray-500 flex justify-between items-center gap-2"
+                style={{ borderTop: `1.5px solid ${primary}` }}
+              >
+                <span className="truncate">{footerNote}</span>
+                <span className="font-semibold flex-shrink-0" style={{ color: primary }}>
+                  Official Document
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function EmailHeaderLivePreview({
+  companyName,
+  tagline,
+  logoUrl,
+  primaryColor,
+  accentColor,
+  emailBannerUrl,
+  emailBannerMode,
+}: {
+  companyName?: string | null;
+  tagline?: string | null;
+  logoUrl?: string | null;
+  primaryColor?: string | null;
+  accentColor?: string | null;
+  emailBannerUrl?: string | null;
+  emailBannerMode?: "brand_header" | "banner_only" | "banner_and_brand" | string | null;
+}) {
+  const company = companyName || "De Reality Spec Ltd.";
+  const primary = primaryColor || "#003366";
+  const accent = accentColor || "#DC2626";
+  const safeLogo = isSafePreviewUrl(logoUrl) || "/images/logo-mark.png";
+  const safeBanner = isSafePreviewUrl(emailBannerUrl);
+  const mode = emailBannerMode || "brand_header";
+  const showBanner = Boolean(safeBanner && (mode === "banner_only" || mode === "banner_and_brand"));
+  const showBrandBar = !showBanner || mode === "banner_and_brand";
+
+  return (
+    <div className="pt-3 border-t border-border-light space-y-2.5">
+      <div>
+        <h5 className="text-xs font-semibold text-charcoal">
+          Live Email Header Preview
+        </h5>
+        <p className="text-[11px] text-charcoal-muted">
+          Preview of how automated notifications and manual CRM emails appear in client inboxes.
+        </p>
+      </div>
+
+      <div className="bg-surface rounded-xl p-4 flex justify-center">
+        <div className="w-full max-w-[460px] bg-white text-gray-900 rounded-xl overflow-hidden border border-gray-200 shadow-sm">
+          {showBrandBar && (
+            <div
+              className="px-5 py-4"
+              style={{
+                backgroundColor: primary,
+                borderBottom: showBanner ? undefined : `3px solid ${accent}`,
+              }}
+            >
+              <div className="inline-block bg-white px-2.5 py-1 rounded-md mb-2">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={safeLogo}
+                  alt={company}
+                  className="h-7 w-auto object-contain block"
+                />
+              </div>
+              <div className="text-sm font-bold text-white">{company}</div>
+              {tagline && (
+                <div className="text-[11px] text-white/80 mt-0.5">{tagline}</div>
+              )}
+            </div>
+          )}
+
+          {showBanner && safeBanner && (
+            <div style={{ borderBottom: `3px solid ${accent}` }}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={safeBanner}
+                alt={`${company} Email Banner`}
+                className="w-full max-h-36 object-cover block"
+              />
+            </div>
+          )}
+
+          {mode !== "brand_header" && !safeBanner && (
+            <div className="mx-5 mt-3 px-2.5 py-1.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[11px]">
+              Upload an email banner image above to preview it (showing built-in brand header as fallback).
+            </div>
+          )}
+
+          <div className="px-5 py-4 space-y-2 text-xs text-gray-700">
+            <span
+              className="inline-block px-2 py-0.5 rounded-full bg-gray-100 text-[10px] font-bold uppercase tracking-wider"
+              style={{ color: primary }}
+            >
+              Official Communication
+            </span>
+            <p className="leading-relaxed">
+              Dear <strong>Client</strong>, thank you for choosing <strong>{company}</strong>. Your updates and documentation appear cleanly below your branded header.
+            </p>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

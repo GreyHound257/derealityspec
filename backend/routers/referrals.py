@@ -8,6 +8,7 @@ from sqlalchemy import func, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from core.audit import log_audit
+from core.branding import get_brand_settings, wrap_branded_email_html
 from core.database import get_db
 from core.email_dispatch import dispatch_nodemailer
 from core.rate_limit import limit_public_submission
@@ -36,7 +37,7 @@ class ExternalReferrerCreate(BaseModel):
     email: EmailStr
     phone: Optional[str] = None
     referral_code: Optional[str] = None
-    code_prefix: str = "DRS-REF"
+    code_prefix: Optional[str] = None
     notes: Optional[str] = None
     send_welcome_email: bool = True
     share_base_url: Optional[str] = None
@@ -71,23 +72,20 @@ async def _generate_unique_code(db: AsyncSession, prefix: str = "DRS-REF") -> st
     raise HTTPException(status_code=500, detail="Could not generate unique referral code")
 
 
-def _build_welcome_email_html(name: str, code: str, link: str) -> str:
+def _build_welcome_email_html(name: str, code: str, link: str, brand: dict) -> str:
     safe_name = html.escape(name or "")
     safe_code = html.escape(code or "")
-    safe_link = html.escape(sanitize_safe_url(link, allow_relative=True) or "https://derealityspec.vercel.app")
-    return (
-        f"<div style='font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#1f2937;'>"
-        f"<h2 style='color:#6b21a8;'>Welcome to the De Reality Spec Referral Network</h2>"
+    safe_link = html.escape(sanitize_safe_url(link, allow_relative=True) or "/")
+    company = html.escape(brand.get("company_name") or "Referral Network")
+    inner = (
+        f"<h2>Welcome to the {company} Referral Network</h2>"
         f"<p>Hello <strong>{safe_name}</strong>,</p>"
-        f"<p>Your personal referral profile is active. Share your code or referral link with friends, family, and prospective investors:</p>"
-        f"<div style='padding:16px;background:#f5f3ff;border:1px solid #ddd6fe;border-radius:8px;margin:16px 0;'>"
-        f"<p style='margin:0 0 8px 0;'><strong>Your Referral Code:</strong> <span style='font-family:monospace;font-size:16px;color:#6b21a8;'>{safe_code}</span></p>"
-        f"<p style='margin:0;'><strong>Your Shareable Link:</strong><br/><a href='{safe_link}' style='color:#6b21a8;word-break:break-all;'>{safe_link}</a></p>"
-        f"</div>"
-        f"<p style='font-size:13px;color:#4b5563;'>Anyone who registers through your link or enters your code will be attributed to you automatically.</p>"
-        f"<p style='font-size:12px;color:#6b7280;'>— De Reality Spec Ltd.</p>"
-        f"</div>"
+        f"<p>Your personal referral profile is active. Share your code or referral link with prospective buyers and investors:</p>"
+        f"<p><strong>Your Referral Code:</strong> <code>{safe_code}</code></p>"
+        f"<p><strong>Your Shareable Link:</strong><br/><a href='{safe_link}'>{safe_link}</a></p>"
+        f"<p>Anyone who registers through your link or enters your code will be attributed to you automatically.</p>"
     )
+    return wrap_branded_email_html(brand, inner, badge_label="Referral Network")
 
 
 @router.get("/lookup", dependencies=[Depends(limit_public_submission)])
@@ -189,6 +187,8 @@ async def create_external_referrer(
     if dup_email:
         raise HTTPException(status_code=400, detail="An external referrer with this email already exists.")
 
+    brand = await get_brand_settings(db)
+    default_prefix = f"{brand.get('referral_prefix') or 'DRS'}-REF"
     if payload.referral_code and payload.referral_code.strip():
         code = payload.referral_code.strip().upper()
         u_hit = (await db.execute(select(User.id).where(func.upper(User.referral_code) == code))).scalar()
@@ -198,7 +198,7 @@ async def create_external_referrer(
         if u_hit or e_hit:
             raise HTTPException(status_code=400, detail=f"Referral code '{code}' is already in use.")
     else:
-        code = await _generate_unique_code(db, payload.code_prefix)
+        code = await _generate_unique_code(db, payload.code_prefix or default_prefix)
 
     ext = ExternalReferrer(
         full_name=payload.full_name.strip(),
@@ -213,17 +213,18 @@ async def create_external_referrer(
 
     email_status = None
     if payload.send_welcome_email:
-        base = (payload.share_base_url or "https://derealityspec.vercel.app").rstrip("/")
-        link = f"{base}/register?ref={code}"
-        subject = f"Your De Reality Spec Referral Link & Code ({code})"
-        html = _build_welcome_email_html(ext.full_name, code, link)
-        email_status, provider_resp = await dispatch_nodemailer(ext.email, subject, html)
+        base = (payload.share_base_url or "").rstrip("/")
+        link = f"{base}/register?ref={code}" if base else f"/register?ref={code}"
+        company = brand.get("company_name") or "Referral Network"
+        subject = f"Your {company} Referral Link & Code ({code})"
+        html_body = _build_welcome_email_html(ext.full_name, code, link, brand)
+        email_status, provider_resp = await dispatch_nodemailer(ext.email, subject, html_body)
         db.add(
             EmailLog(
                 recipient_email=ext.email,
                 recipient_name=ext.full_name,
                 subject=subject,
-                body_html=html,
+                body_html=html_body,
                 category="referral_onboarding",
                 status=email_status,
                 provider_response=provider_resp,
@@ -300,19 +301,21 @@ async def send_referrer_link_email(
     if not ext:
         raise HTTPException(status_code=404, detail="External referrer not found")
 
-    base = (payload.share_base_url or "https://derealityspec.vercel.app").rstrip("/")
+    brand = await get_brand_settings(db)
+    base = (payload.share_base_url or "").rstrip("/")
     path = payload.target_path if payload.target_path.startswith("/") else f"/{payload.target_path}"
     sep = "&" if "?" in path else "?"
-    link = f"{base}{path}{sep}ref={ext.referral_code}"
-    subject = f"Your De Reality Spec Referral Link & Code ({ext.referral_code})"
-    html = _build_welcome_email_html(ext.full_name, ext.referral_code, link)
-    email_status, provider_resp = await dispatch_nodemailer(ext.email, subject, html)
+    link = f"{base}{path}{sep}ref={ext.referral_code}" if base else f"{path}{sep}ref={ext.referral_code}"
+    company = brand.get("company_name") or "Referral Network"
+    subject = f"Your {company} Referral Link & Code ({ext.referral_code})"
+    html_body = _build_welcome_email_html(ext.full_name, ext.referral_code, link, brand)
+    email_status, provider_resp = await dispatch_nodemailer(ext.email, subject, html_body)
     db.add(
         EmailLog(
             recipient_email=ext.email,
             recipient_name=ext.full_name,
             subject=subject,
-            body_html=html,
+            body_html=html_body,
             category="referral_onboarding",
             status=email_status,
             provider_response=provider_resp,

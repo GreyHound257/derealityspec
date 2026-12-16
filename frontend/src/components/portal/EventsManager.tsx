@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { apiFetch, BACKEND_ORIGIN } from "@/lib/api";
 import { fmtNgn, fmtDate, downloadCsv } from "@/lib/format";
+import RichTextEditor from "@/components/portal/RichTextEditor";
 import {
   EVENT_THEME_PRESETS,
   type EventCampaignItem,
@@ -294,6 +295,10 @@ export default function EventsManager() {
   const handleSendBlast = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedEvent || sendingBlast) return;
+    if (!blastForm.body_html.replace(/<[^>]+>/g, "").trim()) {
+      notify("err", "Please write a message body");
+      return;
+    }
     setSendingBlast(true);
     try {
       const res = await apiFetch(`/events/${selectedEvent.id}/blast`, {
@@ -659,8 +664,13 @@ export default function EventsManager() {
                       type="button"
                       onClick={async () => {
                         if (!confirm(`Delete "${ev.title}" and all its registrations?`)) return;
-                        await apiFetch(`/events/${ev.id}`, { method: "DELETE" });
-                        loadEvents();
+                        try {
+                          await apiFetch(`/events/${ev.id}`, { method: "DELETE" });
+                          notify("ok", `Deleted "${ev.title}"`);
+                          await loadEvents();
+                        } catch (err: unknown) {
+                          notify("err", err instanceof Error ? err.message : "Failed to delete event");
+                        }
                       }}
                       className="p-2 text-charcoal-faint hover:text-red-stat"
                     >
@@ -1447,15 +1457,13 @@ export default function EventsManager() {
               </div>
               <div>
                 <label className="block text-xs font-medium text-charcoal mb-1">
-                  Message Body (HTML or plain text) *
+                  Message Body *
                 </label>
-                <textarea
-                  required
-                  rows={5}
+                <RichTextEditor
                   value={blastForm.body_html}
-                  onChange={(e) => setBlastForm({ ...blastForm, body_html: e.target.value })}
+                  onChange={(html) => setBlastForm({ ...blastForm, body_html: html })}
                   placeholder="Reminder: Our live session starts in 2 hours..."
-                  className="w-full px-3 py-2 text-sm border border-border-light rounded-lg bg-canvas"
+                  minHeightClass="min-h-[140px]"
                 />
               </div>
               <div className="flex justify-end gap-2">
@@ -1876,8 +1884,12 @@ export default function EventsManager() {
                         <button
                           type="button"
                           onClick={async () => {
-                            await apiFetch(`/short-links/${sl.id}`, { method: "DELETE" });
-                            setShortLinks((prev) => prev.filter((item) => item.id !== sl.id));
+                            try {
+                              await apiFetch(`/short-links/${sl.id}`, { method: "DELETE" });
+                              setShortLinks((prev) => prev.filter((item) => item.id !== sl.id));
+                            } catch (err: unknown) {
+                              notify("err", err instanceof Error ? err.message : "Failed to delete short link");
+                            }
                           }}
                           className="p-1 text-charcoal-faint hover:text-red-stat"
                         >

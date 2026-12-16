@@ -1,4 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
@@ -24,17 +26,24 @@ async def create_user(
         if not target_role:
             raise HTTPException(status_code=404, detail="Role not found")
     assert_can_manage_account(current_user, new_role=target_role)
-    result = await db.execute(select(User).where(User.email == user.email))
+    email_norm = str(user.email).strip().lower()
+    result = await db.execute(select(User).where(func.lower(User.email) == email_norm))
     if result.scalars().first():
         raise HTTPException(status_code=400, detail="Email already registered")
 
+    clean_ref = (user.referral_code or "").strip().upper() or None
+    if clean_ref:
+        ref_dup = (await db.execute(select(User.id).where(func.upper(User.referral_code) == clean_ref))).scalar()
+        if ref_dup:
+            raise HTTPException(status_code=400, detail=f"Referral code '{clean_ref}' is already in use.")
+
     hashed_password = get_password_hash(user.password)
     new_user = User(
-        email=user.email,
-        full_name=user.full_name,
+        email=email_norm,
+        full_name=user.full_name.strip(),
         hashed_password=hashed_password,
         role_id=user.role_id,
-        referral_code=user.referral_code,
+        referral_code=clean_ref,
         phone=user.phone,
         department=user.department,
     )
@@ -48,7 +57,11 @@ async def create_user(
         new_user.id,
         {"email": new_user.email, "role_id": str(new_user.role_id) if new_user.role_id else None},
     )
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="Email or referral code already exists.") from exc
     await db.refresh(new_user)
     return UserResponse(
         id=new_user.id,

@@ -1,6 +1,109 @@
 import crypto from "crypto";
+import fs from "fs/promises";
+import path from "path";
 import { NextRequest, NextResponse } from "next/server";
 import nodemailer from "nodemailer";
+
+const MAX_INLINE_IMAGES = 4;
+const MAX_INLINE_IMAGE_BYTES = 2 * 1024 * 1024;
+
+function normalizeBackendOrigin(raw?: string): string {
+  let url = (raw || "").trim().replace(/^['"]|['"]$/g, "").replace(/\/+$/, "");
+  if (!url) return "http://127.0.0.1:8000";
+  if (!/^https?:\/\//i.test(url)) {
+    const isLocal = url.startsWith("localhost") || url.startsWith("127.0.0.1");
+    url = `${isLocal ? "http" : "https"}://${url}`;
+  }
+  return url;
+}
+
+async function resolveInlineBrandImages(htmlInput: string): Promise<{
+  html: string;
+  attachments: { filename: string; content: Buffer; contentType: string; cid: string }[];
+}> {
+  if (!htmlInput || !htmlInput.includes("<img")) {
+    return { html: htmlInput, attachments: [] };
+  }
+
+  const regex = /src=(["'])(\/(?:images|uploads|api\/v1\/storage\/drive)\/[^"']+)\1/gi;
+  const matches = Array.from(htmlInput.matchAll(regex));
+  if (matches.length === 0) {
+    return { html: htmlInput, attachments: [] };
+  }
+
+  const uniquePaths = Array.from(new Set(matches.map((m) => m[2]))).slice(0, MAX_INLINE_IMAGES);
+  const cidMap = new Map<string, string>();
+  const attachments: { filename: string; content: Buffer; contentType: string; cid: string }[] = [];
+  const publicRoot = path.resolve(process.cwd(), "public");
+  const backendOrigin = normalizeBackendOrigin(process.env.BACKEND_INTERNAL_URL);
+
+  for (let i = 0; i < uniquePaths.length; i++) {
+    const relUrl = uniquePaths[i];
+    if (
+      relUrl.includes("..") ||
+      relUrl.includes("\\") ||
+      relUrl.includes("?") ||
+      relUrl.toLowerCase().includes("receipts")
+    ) {
+      continue;
+    }
+    try {
+      let buf: Buffer | null = null;
+      let contentType = "image/png";
+      let filename = `brand-asset-${i + 1}.png`;
+
+      if (relUrl.startsWith("/images/")) {
+        const resolved = path.resolve(publicRoot, relUrl.slice(1));
+        if (!resolved.startsWith(publicRoot + path.sep)) continue;
+        const stat = await fs.stat(resolved);
+        if (!stat.isFile() || stat.size > MAX_INLINE_IMAGE_BYTES) continue;
+        buf = await fs.readFile(resolved);
+        const ext = path.extname(resolved).toLowerCase();
+        contentType =
+          ext === ".jpg" || ext === ".jpeg"
+            ? "image/jpeg"
+            : ext === ".webp"
+            ? "image/webp"
+            : ext === ".gif"
+            ? "image/gif"
+            : "image/png";
+        filename = path.basename(resolved);
+      } else {
+        const resp = await fetch(`${backendOrigin}${relUrl}`, {
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!resp.ok) continue;
+        const ctype = (resp.headers.get("content-type") || "").toLowerCase();
+        if (!ctype.startsWith("image/") || ctype.includes("svg")) continue;
+        const arr = await resp.arrayBuffer();
+        if (arr.byteLength === 0 || arr.byteLength > MAX_INLINE_IMAGE_BYTES) continue;
+        buf = Buffer.from(arr);
+        contentType = ctype.split(";")[0].trim();
+        const ext = contentType.split("/")[1] || "png";
+        filename = `brand-asset-${i + 1}.${ext}`;
+      }
+
+      if (buf) {
+        const cid = `drs-brand-${i + 1}@derealityspec`;
+        cidMap.set(relUrl, cid);
+        attachments.push({ filename, content: buf, contentType, cid });
+      }
+    } catch {
+      // Leave src untouched if asset cannot be embedded
+    }
+  }
+
+  if (cidMap.size === 0) {
+    return { html: htmlInput, attachments: [] };
+  }
+
+  const rewrittenHtml = htmlInput.replace(regex, (full, quote, relUrl) => {
+    const cid = cidMap.get(relUrl);
+    return cid ? `src=${quote}cid:${cid}${quote}` : full;
+  });
+
+  return { html: rewrittenHtml, attachments };
+}
 
 function buildTransporter() {
   const host = (process.env.SMTP_HOST || "smtp.gmail.com").trim();
@@ -86,11 +189,14 @@ export async function POST(req: NextRequest) {
       (process.env.SMTP_FROM || "").trim() ||
       `"De Reality Spec Ltd." <${process.env.SMTP_USER!.trim()}>`;
 
+    const { html: preparedHtml, attachments } = await resolveInlineBrandImages(html);
+
     const info = await transporter.sendMail({
       from: fromAddress,
       to: rawTo.trim(),
       subject,
-      html,
+      html: preparedHtml,
+      ...(attachments.length > 0 ? { attachments } : {}),
     });
 
     return NextResponse.json({

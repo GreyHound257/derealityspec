@@ -2,16 +2,18 @@ import asyncio
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from core.config import API_V1_STR, PROJECT_NAME, UPLOAD_DIR
 from core.database import AsyncSessionLocal
-from core.security import require_permission
+from core.security import decode_access_token, require_permission
 from core.seed import run_seed
 from core.uploads import safe_resolve_under
-from models.all import User
+from core.ws_hub import plot_ws_manager
+from models.all import User, UserSession
+from sqlalchemy.future import select
 from routers import (
     auth,
     users,
@@ -32,6 +34,7 @@ from routers import (
     referrals,
     events,
     short_links,
+    imports,
 )
 
 
@@ -175,6 +178,45 @@ app.include_router(storage.router, prefix=API_V1_STR + "/storage", tags=["storag
 app.include_router(referrals.router, prefix=API_V1_STR + "/referrals", tags=["referrals"])
 app.include_router(events.router, prefix=API_V1_STR + "/events", tags=["events"])
 app.include_router(short_links.router, prefix=API_V1_STR + "/short-links", tags=["short-links"])
+app.include_router(imports.router, prefix=API_V1_STR + "/imports", tags=["imports"])
+
+
+@app.websocket(API_V1_STR + "/ws/plots")
+async def websocket_plots_updates(websocket: WebSocket):
+    """Authenticated live WebSocket channel pushing plot inventory updates to portal map viewers."""
+    token = websocket.cookies.get("access_token") or websocket.query_params.get("token")
+    if not token:
+        await websocket.close(code=4401)
+        return
+    if token.lower().startswith("bearer "):
+        token = token[7:].strip()
+    payload = decode_access_token(token)
+    if not payload or not payload.get("sid"):
+        await websocket.close(code=4401)
+        return
+    try:
+        from uuid import UUID
+        from datetime import datetime, timezone
+        sid = UUID(str(payload["sid"]))
+        async with AsyncSessionLocal() as db:
+            sess = (await db.execute(select(UserSession).where(UserSession.id == sid))).scalars().first()
+            now = datetime.now(timezone.utc)
+            if not sess or sess.revoked_at is not None or sess.expires_at < now:
+                await websocket.close(code=4401)
+                return
+    except Exception:
+        await websocket.close(code=4401)
+        return
+
+    await plot_ws_manager.connect(websocket)
+    try:
+        while True:
+            # Keep connection alive; ignore any client pings
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        await plot_ws_manager.disconnect(websocket)
+    except Exception:
+        await plot_ws_manager.disconnect(websocket)
 
 
 @app.get("/")

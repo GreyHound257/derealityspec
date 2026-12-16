@@ -72,6 +72,7 @@ class Estate(Base):
     svg_master_plan = Column(Text, nullable=True)
     is_public = Column(Boolean, default=True, nullable=False, server_default="true")
     status = Column(String, default="active", nullable=False, server_default="active")
+    commission_tiers_json = Column(JSONB, nullable=True)  # None = inherit company default; [] = 0 commission tiers
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     plots = relationship("Plot", back_populates="estate", cascade="all, delete-orphan")
@@ -148,6 +149,7 @@ class Plot(Base):
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
     plot_number = Column(String, index=True, nullable=False)
+    allocation_ref = Column(String, index=True, nullable=True)
     estate_id = Column(UUID(as_uuid=True), ForeignKey("estates.id", ondelete="CASCADE"), nullable=False)
     prototype_id = Column(UUID(as_uuid=True), ForeignKey("estate_prototypes.id"), nullable=True)
     street_name = Column(String, nullable=True)
@@ -249,20 +251,25 @@ class OfficeExpense(Base):
 class AgentPay(Base):
     __tablename__ = "agent_pay"
     __table_args__ = (
-        UniqueConstraint("payment_id", "agent_id", name="uq_agent_pay_payment_agent"),
+        UniqueConstraint("payment_id", "tier", name="uq_agent_pay_payment_tier"),
         CheckConstraint("commission_percentage >= 0 AND commission_percentage <= 100", name="ck_agent_pay_pct_bounds"),
         CheckConstraint("payout_amount >= 0", name="ck_agent_pay_amount_nonneg"),
     )
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
-    agent_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False)
+    agent_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    external_referrer_id = Column(UUID(as_uuid=True), ForeignKey("external_referrers.id"), nullable=True)
     payment_id = Column(UUID(as_uuid=True), ForeignKey("payments.id"), nullable=False)
+    tier = Column(Integer, default=1, nullable=False, server_default="1")
+    tier_label = Column(String, nullable=True)
+    recipient_name = Column(String, nullable=True)
     commission_percentage = Column(Float, nullable=False)
     payout_amount = Column(Float, nullable=False)
     status = Column(String, default="unpaid", nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     agent = relationship("User", foreign_keys=[agent_id])
+    external_referrer = relationship("ExternalReferrer", foreign_keys=[external_referrer_id])
     payment = relationship("Payment")
 
 
@@ -429,6 +436,34 @@ class CmsSetting(Base):
     slider_interval_seconds = Column(Integer, default=6, nullable=False, server_default="6")
     management_json = Column(JSONB, default=list, nullable=False, server_default="[]")
     notification_prefs = Column(JSONB, default=dict, nullable=False)
+    # White-Label Branding, Bank Vault, Letterhead Stationery & Default Commission Tiers
+    logo_url = Column(String, nullable=True)
+    favicon_url = Column(String, nullable=True)
+    primary_color = Column(String, default="#003366", nullable=True, server_default="#003366")
+    accent_color = Column(String, default="#DC2626", nullable=True, server_default="#DC2626")
+    sidebar_color = Column(String, default="#002244", nullable=True, server_default="#002244")
+    referral_prefix = Column(String, default="DRS", nullable=False, server_default="DRS")
+    currency_symbol = Column(String, default="₦", nullable=False, server_default="₦")
+    currency_code = Column(String, default="NGN", nullable=False, server_default="NGN")
+    bank_name = Column(String, default="Zenith Bank Plc", nullable=True, server_default="Zenith Bank Plc")
+    bank_account_name = Column(String, default="De Reality Spec Ltd.", nullable=True, server_default="De Reality Spec Ltd.")
+    bank_account_number = Column(String, default="1017506001", nullable=True, server_default="1017506001")
+    secondary_bank_name = Column(String, nullable=True)
+    secondary_bank_account_name = Column(String, nullable=True)
+    secondary_bank_account_number = Column(String, nullable=True)
+    letterhead_url = Column(String, nullable=True)
+    letterhead_mode = Column(String, default="none", nullable=False, server_default="none")
+    letterhead_banner_align = Column(String, default="full", nullable=False, server_default="full")
+    letterhead_padding_top_mm = Column(Integer, default=28, nullable=False, server_default="28")
+    letterhead_padding_bottom_mm = Column(Integer, default=18, nullable=False, server_default="18")
+    letterhead_footer_text = Column(String, nullable=True)
+    email_banner_url = Column(String, nullable=True)
+    email_banner_mode = Column(String, default="brand_header", nullable=False, server_default="brand_header")
+    default_commission_tiers_json = Column(
+        JSONB,
+        default=lambda: [{"tier": 1, "label": "Realtor", "pct": 10.0}],
+        nullable=True,
+    )
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 
 

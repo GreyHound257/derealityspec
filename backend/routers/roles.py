@@ -1,4 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from core.database import get_db
@@ -101,7 +103,15 @@ async def update_role(
         raise HTTPException(status_code=403, detail="You cannot modify a role ranked higher than your own.")
 
     if update.name is not None:
-        role.name = update.name
+        clean_name = update.name.strip()
+        if not clean_name:
+            raise HTTPException(status_code=400, detail="Role name cannot be empty.")
+        dup_role = (
+            await db.execute(select(Role.id).where(func.lower(Role.name) == clean_name.lower(), Role.id != role_id))
+        ).scalar()
+        if dup_role:
+            raise HTTPException(status_code=400, detail="Role name already exists")
+        role.name = clean_name
     if update.permissions is not None:
         normalized = _normalize_permissions(update.permissions, role.permissions)
         new_rank = get_role_rank(role.name, normalized)
@@ -112,6 +122,10 @@ async def update_role(
         role.permissions = normalized
 
     await log_audit(db, current_user, "ROLE_UPDATED", "role", role.id, {"name": role.name})
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="Role name already exists.") from exc
     await db.refresh(role)
     return role

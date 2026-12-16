@@ -1,5 +1,5 @@
 from pydantic import BaseModel, ConfigDict, Field
-from typing import Optional, List, Literal
+from typing import Any, Dict, List, Literal, Optional
 from uuid import UUID
 from datetime import datetime
 
@@ -51,6 +51,7 @@ class EstateCreate(BaseModel):
     features: Optional[List[str]] = None
     image_url: Optional[str] = Field(default=None, max_length=1000)
     is_public: bool = True
+    commission_tiers_json: Optional[List[Dict[str, Any]]] = None
 
 
 class EstateUpdate(BaseModel):
@@ -67,6 +68,7 @@ class EstateUpdate(BaseModel):
     svg_master_plan: Optional[str] = None
     is_public: Optional[bool] = None
     status: Optional[str] = None
+    commission_tiers_json: Optional[List[Dict[str, Any]]] = None
 
 
 class EstateResponse(BaseModel):
@@ -85,6 +87,7 @@ class EstateResponse(BaseModel):
     svg_master_plan: Optional[str] = None
     is_public: bool
     status: str
+    commission_tiers_json: Optional[List[Dict[str, Any]]] = None
     created_at: datetime
     total_plots: int = 0
     available_plots: int = 0
@@ -93,6 +96,7 @@ class EstateResponse(BaseModel):
 
 class PlotCreate(BaseModel):
     plot_number: str = Field(min_length=1, max_length=100)
+    allocation_ref: Optional[str] = Field(default=None, max_length=100)
     prototype_id: Optional[UUID] = None
     street_name: Optional[str] = Field(default=None, max_length=200)
     svg_id: Optional[str] = Field(default=None, max_length=150)
@@ -114,6 +118,7 @@ class BulkPlotsCreate(BaseModel):
 
 class PlotUpdate(BaseModel):
     plot_number: Optional[str] = Field(default=None, min_length=1, max_length=100)
+    allocation_ref: Optional[str] = Field(default=None, max_length=100)
     prototype_id: Optional[UUID] = None
     street_name: Optional[str] = Field(default=None, max_length=200)
     svg_id: Optional[str] = Field(default=None, max_length=150)
@@ -138,6 +143,7 @@ class PlotResponse(BaseModel):
     estate_id: UUID
     prototype_id: Optional[UUID] = None
     plot_number: str
+    allocation_ref: Optional[str] = None
     street_name: Optional[str] = None
     svg_id: Optional[str] = None
     size_sqm: float
