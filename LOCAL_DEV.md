@@ -1,101 +1,122 @@
 # Local Development Guide
 
-This guide provides instructions for setting up and running the De Reality Spec monorepo locally.
+This guide covers running the De Reality Spec CMS & REMS monorepo locally.
 
 ## Prerequisites
-- Node.js (v20+)
-- Python (v3.12+)
-- PostgreSQL (Local or Neon equivalent)
+- **Node.js** (v20+)
+- **Python** (v3.12+)
+- **PostgreSQL** (local instance or Neon PostgreSQL database)
 
 ---
 
-## 1. Backend Setup (FastAPI)
+## 1. Backend Setup (`FastAPI`)
 
-Navigate to the backend directory and set up your virtual environment:
+1. Open a terminal in `backend/` and create/activate a virtual environment:
 
-```bash
-cd backend
-python -m venv venv
-.\venv\Scripts\activate
-```
+   ```powershell
+   cd backend
+   python -m venv venv
+   .\venv\Scripts\Activate.ps1
+   ```
+   *(On macOS/Linux: `source venv/bin/activate`)*
 
-Install the dependencies:
+2. Install all backend dependencies from `requirements.txt`:
 
-```bash
-pip install fastapi uvicorn sqlalchemy alembic asyncpg psycopg2-binary passlib bcrypt pyjwt pydantic[email]
-```
+   ```bash
+   pip install -r requirements.txt
+   ```
 
-**Database Configuration**
+3. Create `backend/.env` with at minimum:
 
-Create a local database or ensure you have your Neon `DATABASE_URL` ready. Set the environment variable:
+   ```env
+   DATABASE_URL=postgresql+asyncpg://user:password@localhost:5432/derealityspec
+   SECRET_KEY=replace-with-a-strong-random-key-at-least-32-chars
+   NODEMAILER_API_URL=http://127.0.0.1:3000/api/nodemailer/send
+   NODEMAILER_API_KEY=local-dev-nodemailer-secret
+   ```
 
-```bash
-export DATABASE_URL="postgresql+asyncpg://jules:password@localhost/derealityspec"
-```
+   - *Note*: `backend/core/database.py` automatically normalizes `postgres://` and `postgresql://` URLs for `asyncpg`.
+   - *Production rule*: In production (`ENVIRONMENT=production` or `RAILWAY_ENVIRONMENT` set), `SECRET_KEY` **must be at least 32 characters** and not the default placeholder, or the API will refuse to start.
 
-*Note: For Alembic to work correctly with async execution, the connection scheme must be `postgresql+asyncpg://`.*
+---
 
-## 2. Running Database Migrations
+## 2. Database Migrations & Seed Data
 
-With the environment variable set, generate and apply migrations:
+Apply all Alembic migrations:
 
 ```bash
 cd backend
 alembic upgrade head
 ```
 
-If you make model changes, generate a new migration script:
+If you modify SQLAlchemy models in `backend/models/all.py`, generate a new migration:
+
 ```bash
 alembic revision --autogenerate -m "Description of change"
 ```
 
+When the FastAPI server boots, `run_seed(db)` (`backend/core/seed.py`) runs during app startup and seeds baseline RBAC roles (if empty), default CMS/CRM settings, sample estates/plots (if empty), and default legal letter templates.
+
+---
+
 ## 3. Running the Backend Server
 
-Start the FastAPI server on port 8000:
+Start FastAPI on port `8000`:
 
 ```bash
 cd backend
 uvicorn main:app --reload --port 8000
 ```
-The interactive API docs will be available at [http://localhost:8000/docs](http://localhost:8000/docs).
 
-## 4. Frontend Setup (Next.js)
+- Health check: [http://127.0.0.1:8000/health](http://127.0.0.1:8000/health)
+- OpenAPI Docs: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
 
-Open a new terminal and navigate to the frontend directory:
+---
 
-```bash
-cd frontend
-npm install
-```
+## 4. Frontend Setup (`Next.js`)
 
-Start the Next.js development server:
+1. Copy `frontend/.env.local.example` to `frontend/.env.local` and fill in your values:
 
-```bash
-npm run dev
-```
-The frontend will run on [http://localhost:3000](http://localhost:3000). The login portal is accessible at `http://localhost:3000/portal/login`.
+   ```env
+   BACKEND_INTERNAL_URL=http://127.0.0.1:8000
 
-## 5. Testing Locally
+   SMTP_HOST=smtp.gmail.com
+   SMTP_PORT=587
+   SMTP_SECURE=false
+   SMTP_USER=your-email@gmail.com
+   SMTP_PASS=your-16-char-app-password
+   SMTP_FROM="De Reality Spec Ltd." <your-email@gmail.com>
+   NODEMAILER_API_KEY=local-dev-nodemailer-secret
+   ```
 
-### Create the First Admin User
-Use this `curl` command to register your initial Admin user directly against the API:
+   *(Keep `NODEMAILER_API_KEY` identical between `backend/.env` and `frontend/.env.local` so backend-to-frontend mail relay calls succeed.)*
 
-```bash
-curl -X 'POST' \
-  'http://localhost:8000/api/v1/users/' \
-  -H 'accept: application/json' \
-  -H 'Content-Type: application/json' \
-  -d '{
-  "email": "admin@derealityspec.com",
-  "full_name": "System Admin",
-  "password": "securepassword123"
-}'
-```
+2. Install dependencies and run the dev server:
 
-### Log In to the Portal
-1. Ensure **both** servers are running (`uvicorn main:app --reload --port 8000` in `backend/` and `npm run dev` in `frontend/`).
-2. Open `http://localhost:3000/portal/login` in your browser.
-3. Current seeded Admin credentials in Neon PostgreSQL:
-   - Email: `admin@derealityspec.com`
-   - Password: `password` *(change this after first login via Forgot Password or Staff & Roles)*
-4. Upon success, you will receive an `access_token` stored as an HTTP-only cookie and be redirected to `/portal`.
+   ```bash
+   cd frontend
+   npm install
+   npm run dev
+   ```
+
+- Public website: [http://localhost:3000](http://localhost:3000)
+- REMS Portal login: [http://localhost:3000/portal/login](http://localhost:3000/portal/login)
+
+---
+
+## 5. Verification Commands
+
+- **Backend syntax check**:
+  ```bash
+  cd backend
+  python -m compileall -q main.py core models routers schemas
+  ```
+- **Frontend typecheck & production build**:
+  ```bash
+  cd frontend
+  npx tsc --noEmit
+  npm run build
+  ```
+- **Initial Staff/Admin Account**:
+  - Note that `POST /api/v1/users/` and `POST /api/v1/staff/` require an authenticated administrator (`assert_can_manage_account`).
+  - On a brand-new database without any admin user yet, create your first Super Admin directly via a temporary bootstrap script or SQL insert with a bcrypt hash from `core.security.get_password_hash(...)`, then log in at `/portal/login` and manage all subsequent accounts in **Staff & Roles**.
