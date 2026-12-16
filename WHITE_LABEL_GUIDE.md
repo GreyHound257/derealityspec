@@ -10,14 +10,15 @@ Use this checklist when adapting the platform for another real estate company.
 
 ## 1. Live Database / UI Settings (No Code Changes Required)
 Log into `/portal`:
-- **Website Setup (CMS)** (`PUT /api/v1/cms/settings`):
-  - `company_name`, `tagline`
-  - `contact_email`, `contact_phone`, `office_address`
-  - `hero_title`, `hero_subtitle`, `about_html`
-  - `slider_interval_seconds`, `sliders_json`, `management_json`, `notification_prefs`
+- **Website Setup (CMS) → General, Branding, Bank & Letterheads** (`PUT /api/v1/cms/settings`):
+  - **Identity & Theme:** `company_name`, `tagline`, `contact_email`, `contact_phone`, `office_address`, `logo_url`, `favicon_url`, `primary_color`, `accent_color`, `sidebar_color`, `referral_prefix`
+  - **Currency & Bank Vault:** Linked `Display Currency` selector (`currency_symbol`, `currency_code`) and Primary / Secondary corporate bank transfer accounts (used automatically across public checkout `/register`, `/events/[slug]`, letters, and debtor reminders)
+  - **Official Legal Letterheads:** `letterhead_mode` (`none`, `header_banner`, `full_page_bg`), `letterhead_url`, `letterhead_banner_align` (`full`, `left`, `center`, `right`), DB-persisted `letterhead_padding_top_mm` (`10`–`80`), `letterhead_padding_bottom_mm` (`10`–`60`), `letterhead_footer_text`, and interactive **Live A4 Letterhead & Margin Preview**
+  - **Email Branding & Banners:** `email_banner_mode` (`brand_header`, `banner_only`, `banner_and_brand`), `email_banner_url`, and **Live Email Header Preview** (with automatic `/images/logo-mark.png` fallback and inline CID MIME attachment in `/api/nodemailer/send`)
+  - **Commission Defaults & Site Copy:** `default_commission_tiers_json` (`0`, `1`, `2`, `3+` tiers), `hero_title`, `hero_subtitle`, `about_html`, `slider_interval_seconds`, `sliders_json`, `management_json`, `notification_prefs`
   - **Custom Pages** & **Blog Posts**: manage marketing funnel pages (`/pages/<slug>`) and articles (`/blog/<slug>`)
-- **Events & Campaigns** (`EventsManager.tsx`): create registration landing pages (`/events/<slug>`), pick per-event `theme_preset` (`drs_purple`, `navy_cyan`, `crimson_promo`, `custom`), `accent_color`, `surface_mode` (`light`/`dark`), brochures, and email copy.
-- **CRM & Letters** (`CRMAndLetters.tsx`): customize Allocation, Provisional Allocation, Offer, and Employment letter templates, plus Debtor & Birthday email copy stored in PostgreSQL (`cms_settings`, `crm_settings`, `letter_templates`).
+- **Events & Campaigns** (`EventsManager.tsx`): create registration landing pages (`/events/<slug>`), pick per-event `theme_preset` (`drs_purple`, `navy_cyan`, `crimson_promo`, `custom`), `accent_color`, `surface_mode` (`light`/`dark`), brochures, and email blast copy.
+- **CRM & Letters** (`CRMAndLetters.tsx`): customize Allocation, Provisional Allocation, Offer, and Employment letter templates using the visual rich-text editor, plus Debtor & Birthday email copy stored in PostgreSQL (`cms_settings`, `crm_settings`, `letter_templates`).
 
 ---
 
@@ -41,12 +42,11 @@ Replace these files directly while keeping the same filenames (or update referen
 
 ---
 
-## 4. Currency, Locale & Corporate Bank Details
-- `frontend/src/lib/format.ts` — `fmtNgn` / `fmtNgnCompact` (`₦`, `en-NG`) and `fmtDate` / `fmtDateTime`
-- `backend/routers/letters.py` & `backend/routers/crm.py` — currency formatting (`₦`) in `generate_letter` and `run_debtor_warnings`
-- `frontend/src/app/(marketing)/register/page.tsx` — Corporate transfer vault bank details, currency label (`₦`), and advisor confirmation copy
-- `frontend/src/app/(marketing)/events/[slug]/page.tsx` — Paid event transfer account instructions & ticket currency labels
-- `frontend/src/app/portal/(secure)/map/page.tsx`, `frontend/src/components/portal/EstatesManager.tsx`, `frontend/src/components/portal/SalesPayments.tsx` — currency labels (`₦`) and reminder email sign-off
+## 4. Currency, Locale & Corporate Bank Defaults
+Most currency, symbol, and corporate bank details are configured live inside **Website Setup → Branding, Bank & Letterheads** (`cms_settings`). Update these only for initial fallbacks before DB settings load:
+- `frontend/src/lib/format.ts` — default currency/symbol helpers (`fmtCurrency`, `fmtNgn` / `fmtNgnCompact`) and `fmtDate` / `fmtDateTime`
+- `backend/core/branding.py` — fallback bank details, `₦`/`NGN` defaults, and `branding` wrapper when `cms_settings` is empty
+- `backend/models/all.py` & `frontend/src/components/landing/CmsProvider.tsx` — initial default strings before `/api/v1/cms/public` resolves
 
 ---
 

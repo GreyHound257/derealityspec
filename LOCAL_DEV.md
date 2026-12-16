@@ -117,6 +117,7 @@ uvicorn main:app --reload --port 8000
   npx tsc --noEmit
   npm run build
   ```
+  *(Important: Stop `npm run dev` before running `npm run build`, because both share `frontend/.next/`. If you ran a production build while `next dev` was active and see a webpack chunk error in the browser, stop the dev server, delete `frontend/.next`, and restart `npm run dev`. For quick checks while `next dev` is running, use `npx tsc --noEmit`.)*
 - **Initial Staff/Admin Account**:
   - Note that `POST /api/v1/users/` and `POST /api/v1/staff/` require an authenticated administrator (`assert_can_manage_account`).
   - On a brand-new database without any admin user yet, create your first Super Admin directly via a temporary bootstrap script or SQL insert with a bcrypt hash from `core.security.get_password_hash(...)`, then log in at `/portal/login` and manage all subsequent accounts in **Staff & Roles**.

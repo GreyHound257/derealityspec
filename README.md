@@ -32,10 +32,11 @@ A full-stack monorepo combining an SEO-friendly **Public Marketing CMS & Investo
 - **Client & Installment Management**: Client directory, property assignment with row-locked allocation (`SELECT ... FOR UPDATE`), multi-frequency installment schedule generator (`outright`, `weekly`, `biweekly`, `monthly`, `bimonthly`, `quarterly`, `yearly`, `custom`), service fee tracking (`ServicePayment`), and debtor classification (`overdue`, `due`, `in_future`, `no_due_date`) with configurable penalties.
 - **Financial & Receipt Verification**: Private local receipt storage (`backend/private_uploads/receipts`) and Google Drive integration, manual payment approval/rejection workflow, office expenses ledger, and multi-tier referral commission accrual (`AgentPay` across Staff & External Referrers). *(Note: automated Korapay gateway webhooks/split-payments remain unimplemented as a future optional add-on.)*
 - **Multi-Tier Referrals & Short Links**: Staff referral leaderboard & tree (`/agents/tree`), External Referrers management (`/referrals/external`) with welcome link emailing, and `/s/[code]` short URL generator.
-- **CRM, Branded Emails & Letterhead Engine**:
-  - Responsive company-branded HTML emails via Nodemailer (`/api/v1/crm/email/send`), email outbox logs, birthday tracking, and debtor warning automation (`POST /api/v1/crm/debtors/run-warnings`).
-  - Dynamic HTML legal letter generator (`/api/v1/letters/templates/{id}/generate`) supporting uploaded company letterhead banners/full-page A4 stationery and built-in corporate framing.
-- **White-Label System Setup**: Configure Company Logo, Brand Colors, Referral Code Prefix, Bank Transfer Vault accounts, Currency, Default Commission Tiers, and Letterhead stationery directly in **Website Setup (CMS) -> White-Label, Bank & Letterheads**.
+- **CRM, Visual Email Composer, Branded Emails & Letterhead Engine**:
+  - Visual Rich-Text composer ([RichTextEditor.tsx](frontend/src/components/portal/RichTextEditor.tsx)) for CRM emails, letter templates, and event email blasts, plus progressive **`To:`** recipient preview (`View more`) in Email Dispatch.
+  - Responsive company-branded HTML emails via Nodemailer (`/api/v1/crm/email/send` & `/api/nodemailer/send`) with automatic logo + optional email banner inline CID attachment embedding, email outbox logs, birthday tracking, and debtor warning automation (`POST /api/v1/crm/debtors/run-warnings`).
+  - Dynamic HTML legal letter generator (`/api/v1/letters/templates/{id}/generate`) supporting uploaded company letterhead banners/full-page A4 stationery, customizable alignment (`full`/`left`/`center`/`right`), top/bottom `mm` padding with live A4 preview, and built-in corporate framing.
+- **Branding, Bank & Letterhead System Setup**: Configure Company Logo, Brand Colors, Referral Code Prefix, Bank Transfer Vault accounts, linked Currency dropdown, Default Commission Tiers, Email Header Banner, and Letterhead stationery directly in **Website Setup (CMS) -> Branding, Bank & Letterheads**.
 - **HR Operations, RBAC & Audit Trail**:
   - Role matrix with 26+ granular permission keys, organizational rank enforcement (`Super Admin` / `Executive` / `HOD` / `Staff`), clock-in/out attendance, daily routines, leave requests, tasks, and internal memos.
   - Immutable `audit_logs` timeline for security-sensitive mutations.
@@ -55,6 +56,7 @@ A full-stack monorepo combining an SEO-friendly **Public Marketing CMS & Investo
 
 - **Local Setup & Development**: See [LOCAL_DEV.md](LOCAL_DEV.md)
 - **White-Label & Company Customization Checklist**: See [WHITE_LABEL_GUIDE.md](WHITE_LABEL_GUIDE.md)
+- **Subdirectory Guides**: [backend/README.md](backend/README.md) · [frontend/README.md](frontend/README.md)
 
 ---
 
