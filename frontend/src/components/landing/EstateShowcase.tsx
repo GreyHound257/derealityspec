@@ -7,25 +7,26 @@ import { fmtNgn } from "@/lib/format";
 import { useCms } from "./CmsProvider";
 
 export default function EstateShowcase() {
-  const { estates, loaded } = useCms();
+  const { estates, loaded, settings } = useCms();
+  const currency = settings.currency_symbol || "₦";
 
   return (
-    <section id="estates" className="py-24 bg-canvas">
-      <div className="max-w-7xl mx-auto px-6 lg:px-8">
+    <section id="estates" className="py-14 sm:py-20 lg:py-24 bg-canvas">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true }}
           transition={{ duration: 0.6 }}
-          className="mb-14"
+          className="mb-10 sm:mb-14"
         >
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-purple-brand mb-3">
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-purple-brand mb-2.5 sm:mb-3">
             Featured Estates
           </p>
-          <h2 className="font-display text-3xl sm:text-4xl text-charcoal mb-4">
+          <h2 className="font-display text-2xl sm:text-3xl lg:text-4xl text-charcoal mb-3 sm:mb-4">
             Premium Land Opportunities
           </h2>
-          <p className="text-charcoal-muted font-light max-w-xl leading-relaxed">
+          <p className="text-sm sm:text-base text-charcoal-muted font-light max-w-xl leading-relaxed">
             Explore our curated selection of verified estates with clear title documentation
             and strategic positioning for long-term value appreciation.
           </p>
@@ -69,63 +70,63 @@ export default function EstateShowcase() {
                 transition={{ duration: 0.6, delay: i * 0.1 }}
                 className="group bg-canvas rounded-xl border border-border-light overflow-hidden hover:shadow-lg hover:shadow-charcoal/5 transition-shadow duration-300"
               >
-                <div className="relative h-56 overflow-hidden">
+                <div className="relative h-48 sm:h-56 overflow-hidden">
                   <img
                     src={estate.image_url || "/images/estate-showcase.jpg"}
                     alt={estate.name}
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
                   />
-                  <div className="absolute top-4 left-4 flex gap-2">
-                    <span className="px-2.5 py-1 text-xs font-medium bg-canvas/95 backdrop-blur-sm rounded-md text-charcoal">
+                  <div className="absolute top-3 left-3 sm:top-4 sm:left-4 flex flex-wrap gap-1.5 sm:gap-2 max-w-[75%]">
+                    <span className="px-2.5 py-1 text-[11px] sm:text-xs font-medium bg-canvas/95 backdrop-blur-sm rounded-md text-charcoal">
                       {estate.title_document || "Verified Title"}
                     </span>
-                    <span className="px-2.5 py-1 text-xs font-medium bg-green-stat/90 text-canvas rounded-md">
+                    <span className="px-2.5 py-1 text-[11px] sm:text-xs font-medium bg-green-stat/90 text-white rounded-md">
                       Selling
                     </span>
                   </div>
                   <Link
                     href={`/register?estate=${estate.id}`}
-                    className="absolute top-4 right-4 p-2 bg-canvas/90 backdrop-blur-sm rounded-md hover:bg-canvas transition-colors"
+                    className="absolute top-3 right-3 sm:top-4 sm:right-4 p-2 bg-canvas/90 backdrop-blur-sm rounded-md hover:bg-canvas transition-colors"
                     aria-label={`Invest in ${estate.name}`}
                   >
                     <ArrowUpRight size={16} className="text-charcoal" />
                   </Link>
                 </div>
 
-                <div className="p-6">
-                  <h3 className="font-display text-xl text-charcoal mb-1">
+                <div className="p-4 sm:p-6">
+                  <h3 className="font-display text-lg sm:text-xl text-charcoal mb-1">
                     {estate.name}
                   </h3>
-                  <div className="flex items-center gap-1.5 text-charcoal-muted mb-5">
-                    <MapPin size={13} />
-                    <span className="text-sm">
+                  <div className="flex items-center gap-1.5 text-charcoal-muted mb-4 sm:mb-5">
+                    <MapPin size={13} className="flex-shrink-0" />
+                    <span className="text-xs sm:text-sm truncate">
                       {estate.location || "Nigeria"}
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3 mb-5">
-                    <div className="p-3 bg-canvas-subtle rounded-lg border border-border-faint">
+                  <div className="grid grid-cols-2 gap-2.5 sm:gap-3 mb-4 sm:mb-5">
+                    <div className="p-2.5 sm:p-3 bg-canvas-subtle rounded-lg border border-border-faint min-w-0">
                       <div className="flex items-center gap-1.5 text-charcoal-faint mb-1">
-                        <Maximize2 size={12} />
-                        <span className="text-[11px] uppercase tracking-wider font-medium">
+                        <Maximize2 size={12} className="flex-shrink-0" />
+                        <span className="text-[10px] sm:text-[11px] uppercase tracking-wider font-medium truncate">
                           Land Size
                         </span>
                       </div>
-                      <p className="text-sm font-semibold text-charcoal">
+                      <p className="text-xs sm:text-sm font-semibold text-charcoal break-words">
                         {estate.total_land_size_sqm.toLocaleString()}{" "}
                         {estate.size_unit}
                       </p>
                     </div>
-                    <div className="p-3 bg-canvas-subtle rounded-lg border border-border-faint">
+                    <div className="p-2.5 sm:p-3 bg-canvas-subtle rounded-lg border border-border-faint min-w-0">
                       <div className="flex items-center gap-1.5 text-charcoal-faint mb-1">
-                        <Tag size={12} />
-                        <span className="text-[11px] uppercase tracking-wider font-medium">
+                        <Tag size={12} className="flex-shrink-0" />
+                        <span className="text-[10px] sm:text-[11px] uppercase tracking-wider font-medium truncate">
                           Starting At
                         </span>
                       </div>
-                      <p className="text-sm font-semibold text-purple-brand">
+                      <p className="text-xs sm:text-sm font-semibold text-purple-brand break-words">
                         {estate.starting_price > 0
-                          ? fmtNgn(estate.starting_price)
+                          ? fmtNgn(estate.starting_price, currency)
                           : "Contact Sales"}
                       </p>
                     </div>

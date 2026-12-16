@@ -1,17 +1,17 @@
-export function fmtNgn(value: number | null | undefined): string {
+export function fmtNgn(value: number | null | undefined, symbol = "₦"): string {
   const num = Number(value ?? 0);
-  return `₦${num.toLocaleString("en-NG", {
+  return `${symbol}${num.toLocaleString("en-NG", {
     minimumFractionDigits: 0,
     maximumFractionDigits: 2,
   })}`;
 }
 
-export function fmtNgnCompact(value: number | null | undefined): string {
+export function fmtNgnCompact(value: number | null | undefined, symbol = "₦"): string {
   const num = Number(value ?? 0);
-  if (num >= 1_000_000_000) return `₦${(num / 1_000_000_000).toFixed(2)}B`;
-  if (num >= 1_000_000) return `₦${(num / 1_000_000).toFixed(2)}M`;
-  if (num >= 1_000) return `₦${(num / 1_000).toFixed(1)}K`;
-  return `₦${num.toFixed(0)}`;
+  if (num >= 1_000_000_000) return `${symbol}${(num / 1_000_000_000).toFixed(2)}B`;
+  if (num >= 1_000_000) return `${symbol}${(num / 1_000_000).toFixed(2)}M`;
+  if (num >= 1_000) return `${symbol}${(num / 1_000).toFixed(1)}K`;
+  return `${symbol}${num.toFixed(0)}`;
 }
 
 export function fmtDate(iso: string | null | undefined): string {

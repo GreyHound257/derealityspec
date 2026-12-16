@@ -53,7 +53,7 @@ export default async function MarketingLayout({
       initialPosts={initial.posts}
       initialEstates={initial.estates}
     >
-      <div className="min-h-screen bg-canvas">
+      <div className="min-h-screen bg-canvas overflow-x-clip">
         <ReferralTracker />
         <Header />
         {children}

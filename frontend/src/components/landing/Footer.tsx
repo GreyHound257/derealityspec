@@ -8,14 +8,14 @@ export default function Footer() {
 
   return (
     <footer id="contact" className="border-t border-border-light bg-canvas-subtle">
-      <div className="max-w-7xl mx-auto px-6 lg:px-8 py-12">
-        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-10">
-          <div>
-            <div className="flex items-center gap-2 mb-4">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-12">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-8 sm:gap-10">
+          <div className="col-span-2 lg:col-span-1">
+            <div className="flex items-center gap-2 mb-3 sm:mb-4">
               <img
                 src={settings.logo_url || "/images/logo-mark.png"}
                 alt={settings.company_name}
-                className="w-7 h-7 object-contain rounded"
+                className="w-7 h-7 object-contain rounded flex-shrink-0"
               />
               <span className="font-display text-base text-charcoal">
                 {settings.company_name}
@@ -24,7 +24,7 @@ export default function Footer() {
             <p className="text-sm text-charcoal-muted font-light leading-relaxed mb-3">
               {settings.tagline}
             </p>
-            <p className="text-xs text-charcoal-faint leading-relaxed">
+            <p className="text-xs text-charcoal-faint leading-relaxed break-words">
               {settings.office_address}
               <br />
               {settings.contact_phone} · {settings.contact_email}

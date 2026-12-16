@@ -41,8 +41,8 @@ export default function MetricsStrip() {
     },
   ];
   return (
-    <section className="relative z-20 -mt-16">
-      <div className="max-w-7xl mx-auto px-6 lg:px-8">
+    <section className="relative z-20 -mt-8 sm:-mt-12 lg:-mt-16">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           whileInView={{ opacity: 1, y: 0 }}
@@ -50,7 +50,7 @@ export default function MetricsStrip() {
           transition={{ duration: 0.6 }}
           className="bg-canvas rounded-xl border border-border-light shadow-xl shadow-charcoal/5 p-1"
         >
-          <div className="grid grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
             {metrics.map((metric, i) => (
               <motion.div
                 key={metric.label}
@@ -58,21 +58,23 @@ export default function MetricsStrip() {
                 whileInView={{ opacity: 1, y: 0 }}
                 viewport={{ once: true }}
                 transition={{ duration: 0.5, delay: i * 0.1 }}
-                className={`flex items-center gap-4 p-6 ${
-                  i < metrics.length - 1 ? 'lg:border-r border-border-faint' : ''
-                } ${i < 2 ? 'border-b lg:border-b-0 border-border-faint' : ''}`}
+                className={`flex items-center gap-3.5 sm:gap-4 p-4 sm:p-6 ${
+                  i < metrics.length - 1 ? 'border-b sm:border-b-0 lg:border-r border-border-faint' : ''
+                } ${i < 2 ? 'sm:border-b lg:border-b-0 border-border-faint' : ''} ${
+                  i % 2 === 0 ? 'sm:border-r lg:border-r border-border-faint' : ''
+                }`}
               >
-                <div className={`p-2.5 rounded-lg bg-border-faint ${metric.color}`}>
-                  <metric.icon size={20} />
+                <div className={`p-2 sm:p-2.5 rounded-lg bg-border-faint flex-shrink-0 ${metric.color}`}>
+                  <metric.icon size={18} className="sm:w-5 sm:h-5" />
                 </div>
-                <div>
-                  <div className="flex items-baseline gap-1.5">
-                    <span className="text-2xl font-semibold text-charcoal tracking-tight">{metric.value}</span>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+                    <span className="text-xl sm:text-2xl font-semibold text-charcoal tracking-tight">{metric.value}</span>
                     {metric.unit && (
-                      <span className="text-xs font-medium text-charcoal-faint uppercase tracking-wider">{metric.unit}</span>
+                      <span className="text-[11px] sm:text-xs font-medium text-charcoal-faint uppercase tracking-wider">{metric.unit}</span>
                     )}
                   </div>
-                  <p className="text-xs text-charcoal-muted mt-0.5">{metric.label}</p>
+                  <p className="text-xs text-charcoal-muted mt-0.5 truncate">{metric.label}</p>
                 </div>
               </motion.div>
             ))}

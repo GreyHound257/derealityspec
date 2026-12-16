@@ -22,17 +22,17 @@ export default function Header() {
 
   return (
     <header className="fixed top-0 left-0 right-0 z-50 bg-canvas/90 backdrop-blur-md border-b border-border-light">
-      <div className="max-w-7xl mx-auto px-6 lg:px-8">
-        <div className="flex items-center justify-between h-16">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div className="flex items-center justify-between gap-3 h-16">
           {/* Logo */}
-          <Link href="/" className="flex items-center gap-3">
+          <Link href="/" className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <img
               src={settings.logo_url || "/images/logo-mark.png"}
               alt={settings.company_name}
-              className="w-8 h-8 object-contain rounded"
+              className="w-8 h-8 object-contain rounded flex-shrink-0"
             />
-            <div className="leading-none">
-              <span className="font-display text-lg tracking-tight text-charcoal">
+            <div className="leading-none min-w-0">
+              <span className="font-display text-base sm:text-lg tracking-tight text-charcoal block truncate">
                 {settings.company_name}
               </span>
             </div>
@@ -88,29 +88,29 @@ export default function Header() {
             transition={{ duration: 0.25 }}
             className="md:hidden border-t border-border-light bg-canvas overflow-hidden"
           >
-            <div className="px-6 py-4 space-y-3">
+            <div className="px-4 sm:px-6 py-4 space-y-1">
               {navLinks.map((link) => (
                 <Link
                   key={link.label}
                   href={link.href}
                   onClick={() => setMobileOpen(false)}
-                  className="block text-sm font-medium text-charcoal-muted hover:text-charcoal py-1"
+                  className="flex items-center min-h-[42px] text-sm font-medium text-charcoal-muted hover:text-charcoal px-2 rounded-md hover:bg-canvas-subtle transition-colors"
                 >
                   {link.label}
                 </Link>
               ))}
-              <div className="flex flex-wrap gap-2 pt-2">
+              <div className="grid grid-cols-2 gap-2.5 pt-3">
                 <Link
                   href="/register"
                   onClick={() => setMobileOpen(false)}
-                  className="sm:hidden inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-purple-brand border border-purple-brand/30 rounded-md"
+                  className="sm:hidden inline-flex items-center justify-center gap-2 px-3 py-2.5 min-h-[44px] text-sm font-medium text-purple-brand border border-purple-brand/30 rounded-md text-center"
                 >
                   Invest / Register
                 </Link>
                 <Link
                   href="/portal"
                   onClick={() => setMobileOpen(false)}
-                  className="sm:hidden inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-canvas bg-purple-brand rounded-md"
+                  className="sm:hidden inline-flex items-center justify-center gap-2 px-3 py-2.5 min-h-[44px] text-sm font-medium text-white bg-purple-brand hover:bg-purple-deep rounded-md text-center"
                 >
                   <LogIn size={15} />
                   Portal Login

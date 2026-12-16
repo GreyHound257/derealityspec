@@ -16,26 +16,26 @@ export default function ValueProps() {
   const { settings } = useCms();
 
   return (
-    <section id="about" className="py-24 bg-canvas-subtle border-y border-border-faint">
-      <div className="max-w-7xl mx-auto px-6 lg:px-8">
+    <section id="about" className="py-14 sm:py-20 lg:py-24 bg-canvas-subtle border-y border-border-faint">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true }}
           transition={{ duration: 0.6 }}
-          className="text-center mb-16"
+          className="text-center mb-10 sm:mb-16"
         >
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-purple-brand mb-3">
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-purple-brand mb-2.5 sm:mb-3">
             Why {settings.company_name}
           </p>
-          <h2 className="font-display text-3xl sm:text-4xl text-charcoal mb-4">Built on Trust & Transparency</h2>
-          <p className="text-charcoal-muted font-light max-w-2xl mx-auto leading-relaxed whitespace-pre-line">
+          <h2 className="font-display text-2xl sm:text-3xl lg:text-4xl text-charcoal mb-3 sm:mb-4">Built on Trust &amp; Transparency</h2>
+          <p className="text-sm sm:text-base text-charcoal-muted font-light max-w-2xl mx-auto leading-relaxed whitespace-pre-line">
             {settings.about_html.replace(/<[^>]+>/g, " ").trim() ||
               "We bring institutional-grade land banking to individual investors with complete documentation and verified processes."}
           </p>
         </motion.div>
 
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
           {props.map((prop, i) => (
             <motion.div
               key={prop.title}
